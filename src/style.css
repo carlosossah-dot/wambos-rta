@@ -11,6 +11,7 @@
   --fill-top: rgb(11 122 105 / 0.42);
   --fill-bottom: rgb(11 122 105 / 0.06);
   --error: #b3261e;
+  --stop: #b3261e;
   --peak: #b4550a;
   --ref-0: #c4125f;
   --ref-1: #1f5fd0;
@@ -37,6 +38,7 @@
   --fill-top: rgb(63 211 186 / 0.4);
   --fill-bottom: rgb(63 211 186 / 0.04);
   --error: #ff9d92;
+  --stop: #d93a30;
   --peak: #f0a04b;
   --ref-0: #ff5fa2;
   --ref-1: #74aaff;
@@ -71,6 +73,26 @@ header {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 16px;
+}
+
+.skip {
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  left: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+main:focus-visible {
+  outline: none;
 }
 
 .logo {
@@ -296,6 +318,21 @@ input[type='text'] {
   font-size: 15px;
 }
 
+button,
+select,
+input,
+label {
+  touch-action: manipulation;
+}
+
+/* Safari en iPhone acerca la página al enfocar un campo con letra de menos de 16 px. */
+@media (pointer: coarse) {
+  select,
+  input[type='text'] {
+    font-size: 16px;
+  }
+}
+
 .theme select {
   height: 34px;
   margin-left: 4px;
@@ -332,13 +369,29 @@ select:hover:enabled {
 }
 
 #fft-size {
-  width: 196px;
+  width: 212px;
 }
 
 button.primary {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
+}
+
+button.primary:hover:enabled {
+  border-color: var(--text);
+  background: color-mix(in srgb, var(--accent) 82%, var(--text));
+}
+
+button.primary.stop {
+  border-color: var(--stop);
+  background: var(--stop);
+  color: #fff;
+}
+
+button.primary.stop:hover:enabled {
+  border-color: var(--text);
+  background: color-mix(in srgb, var(--stop) 82%, #000);
 }
 
 :disabled {
@@ -364,6 +417,40 @@ section {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+
+.toggle {
+  padding: 0 8px 0 0;
+  border-color: transparent;
+  background: none;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* Flecha: hacia abajo si está abierta, a la derecha si está minimizada. */
+.toggle::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 10px 3px 4px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.toggle[aria-expanded='false']::before {
+  margin-bottom: 1px;
+  transform: rotate(-45deg);
+}
+
+.toggle:hover::before {
+  border-color: var(--accent);
+}
+
+.count {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .help {

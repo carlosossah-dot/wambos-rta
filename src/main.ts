@@ -1,6 +1,7 @@
 import { announce } from './announce'
 import { AudioEngine, BLOCK_SIZE, type EngineState } from './audio/engine'
 import { ERROR_TEXT } from './audio/errors'
+import { setupCollapsible } from './collapsible'
 import { BAND_COUNT, BAND_NAMES, ThirdOctaveBands, bandAt, bandCenter } from './dsp/bands'
 import { findDominant } from './dsp/dominant'
 import { SpectrogramHistory } from './dsp/history'
@@ -10,7 +11,7 @@ import { binWeights, isWeighting, weightingDb, type Weighting } from './dsp/weig
 import { formatBand, formatDate, formatDb, formatDifference, formatExactHz, formatHz, formatSeconds } from './format'
 import { MarkList, markOrigin, type Mark } from './marks'
 import { PlotResizer } from './resizer'
-import { loadNumber, saveNumber } from './settings'
+import { loadNumber, rememberChoice, saveNumber } from './settings'
 import { renderSnapshot } from './snapshot'
 import { marksToCsv, saveFile } from './export'
 import { setupPwa } from './pwa'
@@ -44,7 +45,9 @@ const ui = {
   references: byId('references'),
   referenceInfo: byId('reference-info'),
   marksExport: byId<HTMLButtonElement>('marks-export'),
-  marksTitle: byId('marks-title'),
+  marksToggle: byId('marks-toggle'),
+  marksCount: byId('marks-count'),
+  referenceCount: byId('reference-count'),
   marksUndo: byId<HTMLButtonElement>('marks-undo'),
   marksClear: byId<HTMLButtonElement>('marks-clear'),
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
@@ -215,6 +218,11 @@ const marks = new MarkList(ui.marks, () => {
   refreshNow()
 })
 
+setupCollapsible(byId('reference-toggle'), byId('reference-body'))
+const marksSection = setupCollapsible(ui.marksToggle, byId('marks-body'))
+/** Cuántas hay, para saberlo también con la lista minimizada. */
+const countText = (count: number) => (count === 0 ? '' : `(${count})`)
+
 // --- Audio ---
 
 function createPipeline(sampleRate: number): void {
@@ -280,7 +288,7 @@ function statusText(): string {
       return ERROR_TEXT[state.code]
     case 'running': {
       if (paused) return 'En pausa'
-      const rate = `${(state.sampleRate / 1000).toLocaleString('es')} kHz`
+      const rate = `${(state.sampleRate / 1000).toLocaleString('es')}\u00a0kHz`
       const filters = state.activeFilters.length
         ? `. El navegador mantiene activos estos filtros, que alteran la medida: ${state.activeFilters.join(', ')}`
         : ''
@@ -302,6 +310,7 @@ function renderState(): void {
   keepAwake(state.kind === 'running' && !paused)
   showStatus(statusText(), state.kind === 'error')
   ui.mic.textContent = isActive() ? 'Detener micrófono' : 'Iniciar micrófono'
+  ui.mic.classList.toggle('stop', isActive())
   ui.pause.disabled = state.kind !== 'running'
   ui.pause.textContent = paused ? 'Reanudar' : 'Pausar'
   // Cambiar la FFT exige audio nuevo y borraría la gráfica congelada.
@@ -327,10 +336,14 @@ document.addEventListener('pointerdown', () => engine.resume())
 
 // --- Controles ---
 
+for (const select of [ui.peakMode, ui.fftSize, ui.duration, ui.view, ui.weighting, ui.spectrumMode]) rememberChoice(select)
+
+const showPeakReset = () => (ui.peakReset.disabled = ui.peakMode.value === 'off')
+showPeakReset()
 ui.peakMode.addEventListener('change', () => {
   if (pipeline) pipeline.peakFallDbPerSecond = peakFall()
   if (bands) bands.peakFallDbPerSecond = peakFall()
-  ui.peakReset.disabled = ui.peakMode.value === 'off'
+  showPeakReset()
   requestDraw()
 })
 ui.peakReset.addEventListener('click', () => {
@@ -338,12 +351,18 @@ ui.peakReset.addEventListener('click', () => {
   bands?.resetPeaks()
   requestDraw()
 })
-ui.smoothing.addEventListener('input', () => {
+
+function applySmoothing(): void {
   const ms = Number(ui.smoothing.value)
-  ui.smoothingValue.textContent = ms === 0 ? 'No' : `${ms} ms`
+  ui.smoothingValue.textContent = ms === 0 ? 'No' : `${ms}\u00a0ms`
   pipeline?.setSmoothing(ms / 1000)
   bands?.setSmoothing(ms / 1000)
-})
+}
+ui.smoothing.value = String(loadNumber('smoothing', 0, 1000) ?? ui.smoothing.value)
+ui.smoothing.addEventListener('input', applySmoothing)
+ui.smoothing.addEventListener('change', () => saveNumber('smoothing', Number(ui.smoothing.value)))
+applySmoothing()
+
 ui.fftSize.addEventListener('change', () => {
   if (pipeline) createPipeline(pipeline.sampleRate)
   renderReference()
@@ -356,23 +375,20 @@ function applyWeighting(): void {
   spectrogram.setWeighting(weighting)
   refreshNow()
 }
-ui.weighting.selectedIndex = loadNumber('weighting', 0, 2) ?? ui.weighting.selectedIndex
-ui.weighting.addEventListener('change', () => {
-  saveNumber('weighting', ui.weighting.selectedIndex)
-  applyWeighting()
-})
+ui.weighting.addEventListener('change', applyWeighting)
 applyWeighting()
 
-ui.spectrumMode.selectedIndex = loadNumber('spectrum-mode', 0, 1) ?? 0
 ui.spectrumMode.addEventListener('change', () => {
-  saveNumber('spectrum-mode', ui.spectrumMode.selectedIndex)
   renderReference()
   setCursor(null)
 })
-ui.duration.addEventListener('change', () => {
+
+function applyDuration(): void {
   spectrogram.setDuration(Number(ui.duration.value))
   requestDraw()
-})
+}
+ui.duration.addEventListener('change', applyDuration)
+applyDuration()
 
 // La sensibilidad es el nivel más débil con color, sin signo: 100 → −100 dBFS.
 const colorSliders = [ui.sensitivity, ui.span]
@@ -380,8 +396,8 @@ const colorSliders = [ui.sensitivity, ui.span]
 function applyColors(): void {
   const sensitivity = Number(ui.sensitivity.value)
   const span = Number(ui.span.value)
-  ui.sensitivityValue.textContent = `−${sensitivity} dBFS`
-  ui.spanValue.textContent = `${span} dB`
+  ui.sensitivityValue.textContent = `−${sensitivity}\u00a0dBFS`
+  ui.spanValue.textContent = `${span}\u00a0dB`
   spectrogram.setColorRange(-sensitivity, span)
   requestDraw()
 }
@@ -411,20 +427,20 @@ ui.autoColor.addEventListener('click', () => {
 const showResetSize = () => (ui.resetSize.hidden = !resizers.some((resizer) => resizer.customized))
 const resizers = [ui.spectrumBox, ui.spectrogramBox].map((box) => new PlotResizer(box, showResetSize))
 
-function applyHeights(): void {
+function applyView(): void {
+  const choice = ui.view.value
+  ui.spectrumBox.hidden = choice === 'spectrogram'
+  ui.spectrogramBox.hidden = ui.spectrogramControls.hidden = choice === 'spectrum'
   for (const resizer of resizers) resizer.setView(ui.view.value)
   showResetSize()
 }
-applyHeights()
+applyView()
 ui.resetSize.addEventListener('click', () => {
   for (const resizer of resizers) resizer.reset()
   ui.view.focus()
 })
 ui.view.addEventListener('change', () => {
-  const choice = ui.view.value
-  ui.spectrumBox.hidden = choice === 'spectrogram'
-  ui.spectrogramBox.hidden = ui.spectrogramControls.hidden = choice === 'spectrum'
-  applyHeights()
+  applyView()
   setCursor(null)
 })
 
@@ -499,8 +515,10 @@ for (const canvas of [ui.canvas, ui.spectrogram]) {
     if (!pressed) return
     pressed = null
     const near = markNear(canvas, event.offsetX, event.offsetY)
-    if (near) marks.focus(near)
-    else addMarkAtCursor()
+    if (near) {
+      marksSection.expand() // minimizada no se podría editar su nombre
+      marks.focus(near)
+    } else addMarkAtCursor()
   })
   canvas.addEventListener('pointercancel', () => (pressed = null))
   canvas.addEventListener('pointerleave', (event) => {
@@ -582,6 +600,7 @@ function cancelRecording(): void {
 }
 
 function renderReference(): void {
+  ui.referenceCount.textContent = countText(references.items.length)
   ui.saveImage.disabled = state.kind !== 'running' && references.items.length === 0
   ui.referenceSave.disabled = state.kind !== 'running' || recorder !== null || references.full
   ui.referenceSave.textContent = recorder ? 'Promediando 3 s…' : 'Guardar referencia'
@@ -680,6 +699,7 @@ function markNear(canvas: HTMLCanvasElement, x: number, y: number): Mark | undef
 }
 
 function renderMarks(): void {
+  ui.marksCount.textContent = countText(marks.items.length)
   ui.marksClear.hidden = marks.items.length < 2
   ui.marksExport.hidden = marks.items.length === 0
   ui.marksHelp.hidden = marks.items.length > 0
@@ -699,9 +719,12 @@ ui.marksExport.addEventListener('click', () => {
 ui.marksClear.addEventListener('click', () => {
   if (!confirm(`¿Quitar las ${marks.items.length} marcas?`)) return
   marks.clear()
-  ui.marksTitle.focus()
+  ui.marksToggle.focus()
 })
-ui.marksUndo.addEventListener('click', () => marks.restore())
+ui.marksUndo.addEventListener('click', () => {
+  marksSection.expand()
+  marks.restore()
+})
 
 // --- Tema ---
 

@@ -15,7 +15,9 @@ const url = process.env.SITE ?? server.resolvedUrls.local[0]
 const FAKE_MIC = ['--use-fake-device-for-media-stream']
 
 const number = (text) => Number(text.replace('−', '-').replace(/\./g, '').replace(',', '.').match(/-?[\d.]+/)?.[0])
-const text = (page, id) => page.locator(`#${id}`).innerText()
+/** Texto visible, con los espacios duros como normales. */
+const plain = async (locator) => (await locator.innerText()).replaceAll('\u00a0', ' ')
+const text = (page, id) => plain(page.locator(`#${id}`))
 const shotFull = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }) : null)
 const shot = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png` }) : null)
 
@@ -187,7 +189,7 @@ scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1
     // Marca en el espectrograma, en pausa: conserva frecuencia, nivel y hora.
     await page.locator('#spectrogram').click({ position: { x: xOf(1000, gram.width), y: older } })
     const first = page.locator('#marks li').nth(0)
-    assert.match(await first.innerText(), /A las \d+:\d\d:\d\d: −(6|7),\d dBFS/)
+    assert.match(await plain(first), /A las \d+:\d\d:\d\d: −(6|7),\d dBFS/)
     // Repetir el clic selecciona la marca en vez de duplicarla.
     await page.locator('#spectrogram').click({ position: { x: xOf(1000, gram.width), y: older } })
     assert.equal(await page.locator('#marks li').count(), 1)
@@ -195,9 +197,9 @@ scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1
     // Marca en el espectro, por teclado y con el botón.
     const plot = await box('#plot')
     await page.locator('#plot').click({ position: { x: xOf(200, plot.width), y: 90 } })
-    assert.match(await page.locator('#marks li').nth(1).innerText(), /(19|20)\d,\d Hz/)
+    assert.match(await plain(page.locator('#marks li').nth(1)), /(19|20)\d,\d Hz/)
     await page.click('#mark-dominant')
-    assert.match(await page.locator('#marks li').nth(2).innerText(), /5,00 kHz/)
+    assert.match(await plain(page.locator('#marks li').nth(2)), /5,00 kHz/)
     await page.focus('#plot')
     await page.keyboard.press('Home')
     await page.keyboard.press('Enter')
@@ -249,8 +251,8 @@ scenario('bandas de 1/3 de octava y etiqueta fija', { tone: true, context: { vie
     await page.mouse.click(box.x + xOf(1050), box.y + 100)
     await page.mouse.click(box.x + xOf(950), box.y + 100) // misma banda: no duplica
     assert.equal(await page.locator('#marks li').count(), 1)
-    assert.match(await page.locator('#marks li').innerText(), /1,00 kHz|1000,0 Hz/)
-    assert.match(await page.locator('#marks li').innerText(), /Banda al marcar: −(6,0|6,1|5,9)/)
+    assert.match(await plain(page.locator('#marks li')), /1,00 kHz|1000,0 Hz/)
+    assert.match(await plain(page.locator('#marks li')), /Banda al marcar: −(6,0|6,1|5,9)/)
     await page.focus('#plot')
     await page.keyboard.press('ArrowRight')
     assert.equal(await text(page, 'cursor-hz'), 'Banda 1,25 kHz')
@@ -309,11 +311,11 @@ scenario('ponderaciones A, C y Z', { tone: true, context: { viewport: { width: 1
   await page.click('#mark-dominant')  // la curva puede quedar hasta 1,4 dB por debajo entre dos bins
   await page.selectOption('#weighting', 'C')
   await page.waitForTimeout(200)
-  assert.match(await page.locator('#marks li').innerText(), /Ahora −[67],\d dBFS\(C\)[^]*Al marcar: −25,\d dBFS\(A\)/)
+  assert.match(await plain(page.locator('#marks li')), /Ahora −[67],\d dBFS\(C\)[^]*Al marcar: −25,\d dBFS\(A\)/)
   await shotFull(page, 'ponderacion')
   await page.reload()
   assert.equal(await page.inputValue('#weighting'), 'C')
-  assert.match(await page.locator('#marks li').innerText(), /Al marcar: −25,\d dBFS\(A\)/)
+  assert.match(await plain(page.locator('#marks li')), /Al marcar: −25,\d dBFS\(A\)/)
 })
 scenario('instalable, sin conexión y con pantalla encendida', { tone: true }, async (page) => {
   // En local se apaga el servidor de verdad; en un sitio publicado se corta la red.
@@ -492,6 +494,8 @@ scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { 
     assert.ok(await page.locator('#reset-size').isHidden())
 
     await page.reload()
+    assert.ok(await page.locator('#spectrogram-box').isHidden(), 'la vista se conserva')
+    await page.selectOption('#view', 'both')
     assert.deepEqual([await height('#spectrum-box'), await height('#spectrogram-box')], [150, before[1] + 120])
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent.includes('Hz'), null, { timeout: 8000 })
@@ -557,8 +561,8 @@ scenario('guardar imagen en el ordenador', { tone: true, context: { viewport: { 
     if (shots) await copyFile(await download.path(), `${shots}/${name}.png`)
     return inspectPng(page, await readFile(await download.path(), 'base64'))
   }
-  const plain = await save('imagen-sin-referencia')
-  assert.ok(plain.trace > 100 && plain.reference === 0, JSON.stringify(plain))
+  const alone = await save('imagen-sin-referencia')
+  assert.ok(alone.trace > 100 && alone.reference === 0, JSON.stringify(alone))
   await page.click('#reference-save') // en pausa coincide con la medida y la tapa
   const both = await save('imagen-pc')
   assert.ok(both.reference > 100 && both.bright > 20, JSON.stringify(both))
@@ -644,14 +648,14 @@ scenario('accesibilidad: recuperar marcas y conservar el foco', { context: { vie
     assert.match(await page.locator('#announcer').textContent(), new RegExp(`^Marca ${i} añadida: `))
   }
   await page.locator('#marks input').nth(1).fill('Segunda')
-  const before = await page.locator('#marks li').nth(1).innerText()
+  const before = await plain(page.locator('#marks li').nth(1))
   await page.getByRole('button', { name: 'Quitar la marca 2', exact: true }).press('Enter')
   assert.deepEqual(await ids(), ['1', '3'])
   assert.equal(await focused(page), 'Quitar la marca 3')
   assert.equal(await page.locator('#announcer').textContent(), 'Marca 2 quitada')
   await page.getByRole('button', { name: 'Recuperar marca 2' }).press('Enter')
   assert.deepEqual(await ids(), ['1', '2', '3'], 'vuelve a su sitio')
-  assert.equal(await page.locator('#marks li').nth(1).innerText(), before)
+  assert.equal(await plain(page.locator('#marks li').nth(1)), before)
   assert.equal(await page.locator('#marks input').nth(1).inputValue(), 'Segunda')
   assert.equal(await focused(page), 'Quitar la marca 2')
   assert.ok(await page.locator('#marks-undo').isHidden())
@@ -674,7 +678,7 @@ scenario('accesibilidad: recuperar marcas y conservar el foco', { context: { vie
 
   page.on('dialog', (d) => d.accept())
   await page.locator('#marks-clear').press('Enter')
-  assert.equal(await focused(page), 'marks-title')
+  assert.equal(await focused(page), 'marks-toggle')
   assert.ok(await page.locator('#marks-undo').isHidden())
 })
 scenario('accesibilidad: teclado en el espectrograma, referencias y error de imagen', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
@@ -693,14 +697,14 @@ scenario('accesibilidad: teclado en el espectrograma, referencias y error de ima
   assert.equal(await text(page, 'cursor-hz'), '1,03 kHz')
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('ArrowUp')
-  assert.match(await page.locator('#spectrogram').getAttribute('aria-valuetext'), /kHz, .*hace 0,9 s$/)
+  assert.match(await page.locator('#spectrogram').getAttribute('aria-valuetext'), /kHz, .*hace 0,9\ss$/)
   await page.keyboard.press('Enter')
-  assert.match(await page.locator('#marks li').innerText(), /A las \d+:\d\d:\d\d: −\d/)
+  assert.match(await plain(page.locator('#marks li')), /A las \d+:\d\d:\d\d: −\d/)
   // En el espectro, el cursor deja de tener momento.
   await page.focus('#plot')
   assert.doesNotMatch(await detail(), /hace/)
   await page.keyboard.press('Enter')
-  assert.match(await page.locator('#marks li').nth(1).innerText(), /Al marcar: −/)
+  assert.match(await plain(page.locator('#marks li').nth(1)), /Al marcar: −/)
 
   for (let i = 1; i <= 2; i++) {
     await page.click('#reference-save')
@@ -728,7 +732,7 @@ scenario('accesibilidad: teclado en el espectrograma, referencias y error de ima
   await page.locator('#references .remove').first().press('Enter')
   assert.equal(await focused(page), 'Quitar Referencia 2')
   await page.locator('#references .remove').press('Enter')
-  assert.equal(await focused(page), 'reference-title')
+  assert.equal(await focused(page), 'reference-toggle')
 })
 scenario('accesibilidad: un nombre largo no desborda', { tone: true, context: { viewport: { width: 1280, height: 900 } } }, async (page) => {
   await startTone(page)
@@ -785,6 +789,97 @@ scenario('logo al abrir y en la cabecera', { splash: true, context: { viewport: 
   await splash.click()
   await splash.waitFor({ state: 'detached', timeout: 3000 })
   assert.ok(Date.now() - from < 1800, 'un clic debe adelantar el final')
+})
+scenario('ajustes guardados, salto al contenido y campos', { tone: true, context: { viewport: { width: 1280, height: 900 } } }, async (page) => {
+  const chosen = { 'peak-mode': 'off', 'fft-size': '16384', duration: '60', view: 'spectrogram', weighting: 'A', 'spectrum-mode': 'bands' }
+  for (const [id, value] of Object.entries(chosen)) await page.selectOption(`#${id}`, value)
+  await page.locator('#smoothing').fill('400')
+  await page.reload()
+  for (const [id, value] of Object.entries(chosen)) assert.equal(await page.inputValue(`#${id}`), value, id)
+  assert.equal(await text(page, 'smoothing-value'), '400 ms')
+  assert.ok(await page.locator('#peak-reset').isDisabled())
+  assert.ok(await page.locator('#plot').isHidden() && await page.locator('#spectrogram').isVisible())
+  await page.selectOption('#view', 'both')
+  await page.selectOption('#spectrum-mode', 'fft')
+  await startTone(page) // con la FFT y la ponderación recuperadas
+  assert.ok(Math.abs(number(await text(page, 'dominant-hz')) - 1000) < 0.5)
+  await page.click('#mark-dominant')
+  assert.deepEqual(await page.locator('#marks input').evaluate((e) => [e.name, e.autocomplete]), ['mark-1', 'off'])
+  assert.match(await page.locator('#marks .mark-hz').textContent(), /\d\u00a0k?Hz$/)
+
+  const background = () => page.locator('#mic').evaluate((e) => getComputedStyle(e).backgroundColor)
+  await page.mouse.move(5, 5)
+  const rest = await background()
+  await page.hover('#mic')
+  assert.notEqual(await background(), rest, 'el botón principal debe reaccionar al puntero')
+
+  await page.reload()
+  await page.keyboard.press('Tab')
+  assert.equal(await page.evaluate(() => document.activeElement.className), 'skip')
+  await shot(page, 'saltar')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(page), 'plot')
+})
+scenario('listas minimizables y botón de detener en rojo', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+  const color = () => page.locator('#mic').evaluate((e) => getComputedStyle(e).backgroundColor)
+  const red = { dark: 'rgb(217, 58, 48)', light: 'rgb(179, 38, 30)' }
+  const idle = await color()
+  await startTone(page)
+  await page.mouse.move(5, 5)
+  assert.equal(await text(page, 'mic'), 'Detener micrófono')
+  for (const theme of ['light', 'dark']) {
+    await page.selectOption('#theme', theme)
+    assert.equal(await color(), red[theme])
+    await shotFull(page, `detener-${theme}`)
+  }
+  await page.click('#pause')
+  assert.equal(await color(), red.dark, 'en pausa aún se puede detener')
+  await page.click('#mark-dominant')
+  await page.click('#reference-save')
+
+  for (const id of ['marks', 'reference']) {
+    const toggle = page.locator(`#${id}-toggle`)
+    assert.match(await toggle.innerText(), /\(1\)$/)
+    await toggle.press('Enter')
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+    assert.ok(await page.locator(`#${id}-body`).isHidden())
+  }
+  await shotFull(page, 'minimizadas')
+  // Minimizada se puede seguir marcando, y la cuenta sube.
+  await page.focus('#plot')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('PageUp')
+  await page.keyboard.press('Enter')
+  assert.equal(await text(page, 'marks-count'), '(2)')
+  assert.ok(await page.locator('#marks-body').isHidden())
+  // Pulsar una marca en la gráfica abre la lista para editar su nombre.
+  const { width } = await page.locator('#plot').boundingBox()
+  await page.locator('#plot').click({ position: { x: 42 + (Math.log(50) / Math.log(1000)) * (width - 56), y: 60 } })
+  assert.equal(await focused(page), 'Nombre de la marca 1')
+  // Recuperar una marca también la abre.
+  await page.locator('#marks li button').first().click()
+  await page.click('#marks-toggle')
+  await page.click('#marks-undo')
+  assert.equal(await focused(page), 'Quitar la marca 1')
+
+  await page.click('#marks-toggle')
+  await page.click('#mic')
+  await page.mouse.move(5, 5)
+  assert.equal(await color(), idle, 'detenido vuelve a su color')
+  await page.reload()
+  assert.ok(await page.locator('#marks-body').isHidden() && await page.locator('#reference-body').isHidden(), 'se recuerda')
+  await page.click('#reference-toggle')
+  assert.ok(await page.locator('#references li').isVisible())
+})
+scenario('campos sin zoom en pantallas táctiles', { context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } }, async (page) => {
+  await page.locator('#plot').tap({ position: { x: 200, y: 100 } })
+  const small = await page.evaluate(() => [...document.querySelectorAll('select, input[type=text]')]
+    .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id || e.name))
+  assert.deepEqual(small, [])
+  await page.selectOption('#theme', 'auto')
+  await page.selectOption('#fft-size', '16384')
+  await shotFull(page, 'tactil')
 })
 scenario('espectrograma fluido', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
   // El círculo de una marca baja con la imagen: su altura en cada dibujo mide el movimiento.

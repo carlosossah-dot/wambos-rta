@@ -9,6 +9,12 @@ export function loadNumber(key: string, min: number, max: number): number | null
   }
 }
 
+/** Recupera la opción elegida de una lista y guarda las siguientes. Hay que llamarla antes de leer su valor. */
+export function rememberChoice(select: HTMLSelectElement): void {
+  select.selectedIndex = loadNumber(select.id, 0, select.options.length - 1) ?? select.selectedIndex
+  select.addEventListener('change', () => saveNumber(select.id, select.selectedIndex))
+}
+
 /** Guarda un número; null lo borra. */
 export function saveNumber(key: string, value: number | null): void {
   try {

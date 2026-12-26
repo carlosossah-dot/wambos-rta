@@ -166,6 +166,8 @@ export class MarkList {
     cell('badge', String(mark.id))
     const name = document.createElement('input')
     name.type = 'text'
+    name.name = `mark-${mark.id}`
+    name.autocomplete = 'off'
     name.maxLength = 60
     name.placeholder = 'Nombre'
     name.setAttribute('aria-label', `Nombre de la marca ${mark.id}`)

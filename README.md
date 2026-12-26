@@ -27,6 +27,8 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 `dist/` es un sitio estático con rutas relativas: funciona en la raíz de un dominio o en una subcarpeta. Súbelo a cualquier alojamiento estático (Cloudflare Pages, Netlify, GitHub Pages) con `npm run build` como comando y `dist` como carpeta de salida. **Tiene que servirse por HTTPS**: sin él, el navegador bloquea el micrófono.
 
+Los ajustes (vista, tipo de espectro, ponderación, picos, suavizado, FFT, duración, colores y tema) se conservan en el navegador.
+
 ## Marcas
 
 - Clic en el espectro (o Entrar con el cursor puesto): marca una frecuencia.
@@ -34,6 +36,8 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 - Con el teclado, en el espectrograma: izquierda y derecha cambian la frecuencia; arriba y abajo, el momento.
 - Clic sobre una marca: permite cambiarle el nombre.
 - **Quitar** borra una marca; **Recuperar marca** la devuelve, hasta que recargues la página.
+
+El título de **Marcas** y el de **Referencias** minimizan o abren su lista; entre paréntesis se ve cuántas hay.
 
 **Exportar** guarda la lista en un CSV. Las marcas se guardan en el navegador. El audio y el espectrograma no: al detener la captura o recargar se conserva la hora de cada marca, pero ya no su punto en la gráfica.
 

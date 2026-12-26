@@ -139,6 +139,8 @@ export class ReferenceList {
 
     const name = document.createElement('input')
     name.type = 'text'
+    name.name = `reference-${item.id}`
+    name.autocomplete = 'off'
     name.maxLength = 40
     name.placeholder = `Referencia ${item.id}`
     name.value = item.name
@@ -170,9 +172,9 @@ export class ReferenceList {
       this.items = this.items.filter((other) => other !== item)
       if (next) this.changedFrom(next, '.remove')
       else {
-        // «Guardar referencia» puede estar desactivado; el título siempre admite el foco.
+        // «Guardar referencia» puede estar desactivado; el botón del título, nunca.
         this.changed()
-        document.getElementById('reference-title')?.focus()
+        document.getElementById('reference-toggle')?.focus()
       }
     })
 

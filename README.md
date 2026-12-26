@@ -29,6 +29,18 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 Los ajustes (vista, tipo de espectro, ponderación, picos, suavizado, FFT, duración, colores y tema) se conservan en el navegador.
 
+## Configuración, marcas y referencias
+
+**Configuración**, arriba a la derecha, abre una ventana con la vista, el tema y los ajustes de las gráficas. No bloquea la página: puedes ver el efecto de cada cambio y seguir usando las gráficas. Se cierra con la X, con Escape o con el mismo botón. En el móvil sale en la parte baja.
+
+**Marcas y referencias** abre u oculta un panel lateral con las dos listas. Al principio está cerrado; después se recuerda cómo se dejó. Pulsar una marca en la gráfica también lo abre. En el móvil y en ventanas de menos de 900 px no hay panel: las listas aparecen debajo de las gráficas.
+
+## Maximizar
+
+El icono de las dos flechas, en la esquina inferior izquierda de cada gráfica, amplía solo esa gráfica a toda la pantalla. El mismo icono o Escape vuelven a la vista normal. En el iPhone el navegador no permite la pantalla completa: ocupa toda la ventana, y con la app instalada no se ven las barras de Safari.
+
+Maximizada se pueden añadir marcas, pero para cambiarles el nombre hay que restaurar. Si hay un error, por ejemplo del micrófono, se restaura sola para mostrar el aviso.
+
 ## Marcas
 
 - Clic en el espectro (o Entrar con el cursor puesto): marca una frecuencia.

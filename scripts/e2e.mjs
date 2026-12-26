@@ -47,6 +47,15 @@ async function startTone(page) {
   if (process.env.TIMES) console.log(`      señal en ${Date.now() - from} ms`)
 }
 
+/** Hace algo con la ventana de ajustes abierta, y la cierra para que no tape las gráficas. */
+async function configure(page, action) {
+  await page.evaluate(() => document.querySelector('#settings').show())
+  const result = await action()
+  await page.evaluate(() => document.querySelector('#settings').close())
+  return result
+}
+const choose = (page, id, value) => configure(page, () => page.selectOption(id, value))
+
 const scenarios = []
 const scenario = (...args) => args[0].includes(process.env.ONLY ?? '') && scenarios.push(args)
 
@@ -76,7 +85,7 @@ async function serveDist() {
   }
 }
 
-async function run(name, { args = [], context = {}, tone = false, splash = false }, body) {
+async function run(name, { args = [], context = {}, tone = false, splash = false, panel = true }, body) {
   const browser = await chromium.launch({ channel: process.env.CHANNEL ?? 'msedge', args })
   try {
     const page = await (await browser.newContext(context)).newPage()
@@ -85,6 +94,8 @@ async function run(name, { args = [], context = {}, tone = false, splash = false
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     if (tone) await page.addInitScript(installTone)
     if (!splash) await page.addInitScript(() => sessionStorage.setItem('splash', 'seen'))
+    // Casi todos los escenarios usan las listas del panel lateral, que por defecto está cerrado.
+    if (panel) await page.addInitScript(() => localStorage.setItem('panel', '1'))
     await page.goto(url)
     await body(page)
     assert.deepEqual(errors, [], 'errores en la consola')
@@ -121,14 +132,14 @@ scenario('tono: frecuencia, nivel, pausa, picos y FFT', { tone: true, context: {
     await page.waitForTimeout(500)
     assert.equal(await page.locator('#plot').evaluate((c) => c.toDataURL()), frozen, 'la pausa no congela')
     await page.click('#pause')
-    await page.selectOption('#fft-size', '16384')
+    await choose(page, '#fft-size', '16384')
     await page.waitForTimeout(1500)
     assert.ok(Math.abs(number(await text(page, 'dominant-hz')) - 300) < 0.5)
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent === '—', null, { timeout: 2000 })
 })
 scenario('micrófono simulado', { args: FAKE_MIC, context: { permissions: ['microphone'], colorScheme: 'dark', viewport: { width: 1280, height: 760 } } }, async (page) => {
-    await page.selectOption('#peak-mode', 'hold')
+    await choose(page, '#peak-mode', 'hold')
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent.includes('Hz'), null, { timeout: 8000 })
     assert.match(await text(page, 'status'), /Micrófono a [\d,]+ kHz$/)
@@ -173,7 +184,7 @@ scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1
       return max
     }, [xOf(hz, gram.width), y])
     let gram = await box('#spectrogram')
-    await page.selectOption('#duration', '10')
+    await choose(page, '#duration', '10')
     await startTone(page)
     await page.waitForTimeout(2500)
     await setTone(page, 5000)
@@ -217,7 +228,7 @@ scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1
     await page.locator('#marks li button').nth(3).click()
 
     for (const [view, spectrum, spectrogram] of [['spectrogram', false, true], ['spectrum', true, false], ['both', true, true]]) {
-      await page.selectOption('#view', view)
+      await choose(page, '#view', view)
       assert.equal(await page.locator('#plot').isVisible(), spectrum)
       assert.equal(await page.locator('#spectrogram').isVisible(), spectrogram)
     }
@@ -232,8 +243,8 @@ scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1
     assert.equal(await page.locator('#marks li').count(), 0)
 })
 scenario('bandas de 1/3 de octava y etiqueta fija', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
-    await page.selectOption('#spectrum-mode', 'bands')
-    await page.selectOption('#duration', '10')
+    await choose(page, '#spectrum-mode', 'bands')
+    await choose(page, '#duration', '10')
     await startTone(page)
     await page.waitForTimeout(1500)
     const box = await page.locator('#plot').boundingBox()
@@ -292,24 +303,24 @@ scenario('ponderaciones A, C y Z', { tone: true, context: { viewport: { width: 1
   const image = (id) => page.locator(id).evaluate((c) => c.toDataURL())
   const images = new Set()
   for (const [w, expected, unit] of [['A', -25.2, 'dBFS(A)'], ['C', -6.3, 'dBFS(C)'], ['Z', -6.0, 'dBFS']]) {
-    await page.selectOption('#weighting', w)
+    await choose(page, '#weighting', w)
     await page.waitForTimeout(200)
     for (const id of ['total', 'dominant-db']) {
       const shown = await text(page, id)
       assert.ok(shown.endsWith(` ${unit}`) && Math.abs(number(shown) - expected) < 0.25, `${w} ${id}: ${shown}`)
     }
     images.add(await image('#plot')).add(await image('#spectrogram'))
-    await page.selectOption('#spectrum-mode', 'bands')
+    await choose(page, '#spectrum-mode', 'bands')
     await page.mouse.move(box.x + x, box.y + 100)
     const band = await text(page, 'cursor-db')
     assert.ok(band.endsWith(` ${unit}`) && Math.abs(number(band) - expected) < 0.4, `banda ${w}: ${band}`)
-    await page.selectOption('#spectrum-mode', 'fft')
+    await choose(page, '#spectrum-mode', 'fft')
   }
   assert.equal(images.size, 6, 'las gráficas deben cambiar con cada ponderación')
-  await page.selectOption('#weighting', 'A')
+  await choose(page, '#weighting', 'A')
   await page.waitForTimeout(200)
   await page.click('#mark-dominant')  // la curva puede quedar hasta 1,4 dB por debajo entre dos bins
-  await page.selectOption('#weighting', 'C')
+  await choose(page, '#weighting', 'C')
   await page.waitForTimeout(200)
   assert.match(await plain(page.locator('#marks li')), /Ahora −[67],\d dBFS\(C\)[^]*Al marcar: −25,\d dBFS\(A\)/)
   await shotFull(page, 'ponderacion')
@@ -395,9 +406,9 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
     return count
   }, rgb)
   for (const mode of ['fft', 'bands']) {
-    await page.selectOption('#spectrum-mode', mode)
+    await choose(page, '#spectrum-mode', mode)
     for (const w of ['Z', 'A']) {
-      await page.selectOption('#weighting', w)
+      await choose(page, '#weighting', w)
       const d = await difference()
       assert.ok(Math.abs(d + 6.02) < 0.2, `${mode} ${w}: ${d}`)
     }
@@ -412,8 +423,8 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   await page.fill('#references [type=text]', 'Sin ecualizar')
 
   // Segunda referencia, en pausa: se guarda al momento, con otro color, y pasa a ser la comparada.
-  await page.selectOption('#spectrum-mode', 'fft')
-  await page.selectOption('#weighting', 'Z')
+  await choose(page, '#spectrum-mode', 'fft')
+  await choose(page, '#weighting', 'Z')
   await page.click('#pause')
   await page.click('#reference-save')
   assert.equal(await page.locator('#references li').count(), 2)
@@ -443,7 +454,7 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   await startTone(page)
   assert.equal(await covering(), stopped, 'iniciar no debe mover la gráfica')
   await page.click('#mic')
-  await page.selectOption('#fft-size', '16384')
+  await choose(page, '#fft-size', '16384')
   assert.match(await text(page, 'reference-info'), /«Sin ecualizar» se midió con FFT de 4096/)
 
   // Hasta seis.
@@ -489,13 +500,13 @@ scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { 
     assert.equal(await height('#spectrum-box'), before[0] - 60)
     await drag('#spectrum-box', -900)
     assert.equal(await height('#spectrum-box'), 150, 'altura mínima')
-    await page.selectOption('#view', 'spectrum')
+    await choose(page, '#view', 'spectrum')
     assert.ok(await height('#spectrum-box') > 400, 'cada vista tiene su altura')
-    assert.ok(await page.locator('#reset-size').isHidden())
+    assert.ok(await page.locator('#reset-size').evaluate((e) => e.hidden))
 
     await page.reload()
     assert.ok(await page.locator('#spectrogram-box').isHidden(), 'la vista se conserva')
-    await page.selectOption('#view', 'both')
+    await choose(page, '#view', 'both')
     assert.deepEqual([await height('#spectrum-box'), await height('#spectrogram-box')], [150, before[1] + 120])
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent.includes('Hz'), null, { timeout: 8000 })
@@ -508,19 +519,19 @@ scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { 
       for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2]
       return sum
     })
-    const set = async (id, value) => { await page.locator(id).fill(String(value)); await page.waitForTimeout(100); return light() }
+    const set = async (id, value) => { await configure(page, () => page.locator(id).fill(String(value))); await page.waitForTimeout(100); return light() }
     const [low, high] = [await set('#sensitivity', 50), await set('#sensitivity', 110)]
     assert.ok(high > low * 1.05, `más sensibilidad debe dar más color: ${low} → ${high}`)
     const [narrow, wide] = [await set('#span', 25), await set('#span', 100)]
     assert.ok(narrow > wide, 'menos rango debe dar más contraste')
-    await page.click('#auto-color')
+    await configure(page, () => page.click('#auto-color'))
     const values = [await page.inputValue('#sensitivity'), await page.inputValue('#span')]
     assert.notDeepEqual(values, ['110', '100'])
     await page.waitForTimeout(100)
     await shotFull(page, 'tamano')
     await page.locator('#spectrogram-box .resizer').dblclick()
     assert.equal(await height('#spectrogram-box'), before[1])
-    await page.click('#reset-size')
+    await configure(page, () => page.click('#reset-size'))
     assert.equal(await height('#spectrum-box'), before[0])
     await page.reload()
     assert.deepEqual([await page.inputValue('#sensitivity'), await page.inputValue('#span')], values)
@@ -530,7 +541,7 @@ scenario('tema oscuro por defecto y elección guardada', { context: { colorSchem
     const theme = () => page.evaluate(() => [document.documentElement.dataset.theme, document.querySelector('#theme').value])
     assert.deepEqual(await theme(), ['dark', 'dark'])
     for (const [choice, applied] of [['auto', 'light'], ['light', 'light'], ['dark', 'dark']]) {
-      await page.selectOption('#theme', choice)
+      await choose(page, '#theme', choice)
       await page.reload()
       assert.deepEqual(await theme(), [applied, choice])
     }
@@ -566,7 +577,7 @@ scenario('guardar imagen en el ordenador', { tone: true, context: { viewport: { 
   await page.click('#reference-save') // en pausa coincide con la medida y la tapa
   const both = await save('imagen-pc')
   assert.ok(both.reference > 100 && both.bright > 20, JSON.stringify(both))
-  await page.selectOption('#view', 'spectrogram')
+  await choose(page, '#view', 'spectrogram')
   const one = await save('imagen-espectrograma')
   assert.ok(one.reference < both.reference / 10 && one.bright > 20, JSON.stringify(one))
   assert.equal(one.width, both.width)
@@ -593,7 +604,7 @@ scenario('compartir imagen en el móvil', { tone: true, context: { viewport: { w
   if (shots) await writeFile(`${shots}/imagen-movil.png`, data, 'base64')
 })
 scenario('referencia en el móvil', { tone: true, context: { viewport: { width: 390, height: 700 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
-  await page.selectOption('#view', 'spectrogram')
+  await choose(page, '#view', 'spectrogram')
   await startTone(page)
   // En el móvil, iniciar y detener tampoco mueve las gráficas.
   const top = () => page.locator('#spectrogram').evaluate((c) => Math.round(c.getBoundingClientRect().y + scrollY))
@@ -615,7 +626,7 @@ scenario('referencia en el móvil', { tone: true, context: { viewport: { width: 
   await shot(page, 'referencia-movil')
   await shotFull(page, 'referencia-movil-entera')
   const cut = await page.evaluate(() => [...document.querySelectorAll('button')]
-    .filter((b) => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth).map((b) => b.textContent))
+    .filter((b) => b.textContent.trim() && (b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth)).map((b) => b.textContent))
   assert.deepEqual(cut, [], 'botones con el texto cortado')
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'desborda a lo ancho')
 })
@@ -624,12 +635,11 @@ scenario('móvil sin desbordamiento', { tone: true, context: { viewport: { width
     await page.waitForTimeout(1200)
     await page.locator('#plot').tap({ position: { x: 200, y: 100 } })
     assert.match(await text(page, 'cursor-hz'), /Hz/)
-    assert.ok((await page.locator('#view').boundingBox()).width > 150, 'selector de vista cortado')
+    assert.ok((await configure(page, () => page.locator('#view').boundingBox())).width > 150, 'selector de vista cortado')
     for (const width of [375, 360]) {
       await page.setViewportSize({ width, height: 760 })
-      const [logo, title, theme] = await Promise.all(['.logo', 'h1', '#theme'].map((s) => page.locator(`header ${s}`).boundingBox()))
+      const [logo, title] = await Promise.all(['.logo', 'h1'].map((s) => page.locator(`header ${s}`).boundingBox()))
       assert.ok(title.x - logo.x - logo.width < 12, 'el nombre va junto al logo')
-      assert.ok(theme.y < logo.y + logo.height / 2, `la cabecera se parte a ${width} px`)
     }
     await page.setViewportSize({ width: 375, height: 760 })
     await page.waitForTimeout(200)
@@ -682,7 +692,7 @@ scenario('accesibilidad: recuperar marcas y conservar el foco', { context: { vie
   assert.ok(await page.locator('#marks-undo').isHidden())
 })
 scenario('accesibilidad: teclado en el espectrograma, referencias y error de imagen', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
-  await page.selectOption('#duration', '10')
+  await choose(page, '#duration', '10')
   await startTone(page)
   await page.waitForTimeout(2500)
   await page.click('#pause')
@@ -792,15 +802,15 @@ scenario('logo al abrir y en la cabecera', { splash: true, context: { viewport: 
 })
 scenario('ajustes guardados, salto al contenido y campos', { tone: true, context: { viewport: { width: 1280, height: 900 } } }, async (page) => {
   const chosen = { 'peak-mode': 'off', 'fft-size': '16384', duration: '60', view: 'spectrogram', weighting: 'A', 'spectrum-mode': 'bands' }
-  for (const [id, value] of Object.entries(chosen)) await page.selectOption(`#${id}`, value)
-  await page.locator('#smoothing').fill('400')
+  for (const [id, value] of Object.entries(chosen)) await choose(page, `#${id}`, value)
+  await configure(page, () => page.locator('#smoothing').fill('400'))
   await page.reload()
   for (const [id, value] of Object.entries(chosen)) assert.equal(await page.inputValue(`#${id}`), value, id)
   assert.equal(await text(page, 'smoothing-value'), '400 ms')
   assert.ok(await page.locator('#peak-reset').isDisabled())
   assert.ok(await page.locator('#plot').isHidden() && await page.locator('#spectrogram').isVisible())
-  await page.selectOption('#view', 'both')
-  await page.selectOption('#spectrum-mode', 'fft')
+  await choose(page, '#view', 'both')
+  await choose(page, '#spectrum-mode', 'fft')
   await startTone(page) // con la FFT y la ponderación recuperadas
   assert.ok(Math.abs(number(await text(page, 'dominant-hz')) - 1000) < 0.5)
   await page.click('#mark-dominant')
@@ -829,7 +839,7 @@ scenario('listas minimizables y botón de detener en rojo', { tone: true, contex
   await page.mouse.move(5, 5)
   assert.equal(await text(page, 'mic'), 'Detener micrófono')
   for (const theme of ['light', 'dark']) {
-    await page.selectOption('#theme', theme)
+    await choose(page, '#theme', theme)
     assert.equal(await color(), red[theme])
     await shotFull(page, `detener-${theme}`)
   }
@@ -872,13 +882,180 @@ scenario('listas minimizables y botón de detener en rojo', { tone: true, contex
   await page.click('#reference-toggle')
   assert.ok(await page.locator('#references li').isVisible())
 })
+scenario('ventana de configuración', { tone: true, panel: false, context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
+  const dialog = page.locator('#settings')
+  const toggle = page.locator('#settings-toggle')
+  assert.ok(await dialog.isHidden(), 'cerrada al empezar')
+  await startTone(page)
+  await toggle.press('Enter')
+  assert.ok(await dialog.isVisible())
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  assert.equal(await focused(page), 'settings-close')
+  assert.equal(await page.locator('#settings select, #settings input').count(), 10)
+  assert.equal(await page.locator('#panel :is(select, input)').count(), 0, 'el panel queda solo para las listas')
+  await page.waitForTimeout(500)
+  await shot(page, 'configuracion')
+  // Sigue abierta mientras se usa la gráfica.
+  await page.locator('#plot').click({ position: { x: 300, y: 100 } })
+  assert.equal(await text(page, 'marks-count'), '(1)')
+  assert.ok(await dialog.isVisible())
+  await page.focus('#smoothing')
+  await page.keyboard.press('Escape')
+  assert.ok(await dialog.isHidden())
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await focused(page), 'settings-toggle', 'el foco vuelve al botón')
+  await toggle.click()
+  await page.click('#settings-close')
+  assert.ok(await dialog.isHidden())
+
+  // Convive con el panel, y no queda encima de una gráfica maximizada.
+  await page.click('#panel-toggle')
+  await toggle.click()
+  await shot(page, 'configuracion-y-panel')
+  await page.click('#spectrum-box .maximize')
+  await page.waitForTimeout(500)
+  assert.ok(await page.evaluate(() => document.elementFromPoint(innerWidth - 100, 200).id === 'plot'))
+  await page.click('#spectrum-box .maximize')
+  await page.waitForFunction(() => document.fullscreenElement === null)
+
+  for (const [width, height] of [[800, 760], [375, 700], [320, 568]]) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(200)
+    const box = await dialog.boundingBox()
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `${width}: ${JSON.stringify(box)}`)
+    assert.ok(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), `desborda la ventana a ${width} px`)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `desborda la página a ${width} px`)
+    await shot(page, `configuracion-${width}`)
+  }
+})
+scenario('panel lateral de marcas y referencias', { tone: true, panel: false, context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
+  const panel = page.locator('#panel')
+  const toggle = page.locator('#panel-toggle')
+  const fits = () => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth)
+  assert.ok(await panel.isHidden(), 'cerrado por defecto')
+  assert.ok(await page.locator('#mic').isVisible())
+  assert.ok(await fits(), 'cerrado, todo cabe sin desplazar la página')
+  assert.equal((await page.locator('#spectrum-box').boundingBox()).width, 1248, 'cerrado, las gráficas usan todo el ancho')
+  await startTone(page)
+  await page.waitForTimeout(1500)
+  await shot(page, 'panel-cerrado')
+  const wide = (await page.locator('#plot').boundingBox()).width
+
+  await toggle.press('Enter')
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  const [plot, side] = [await page.locator('#spectrum-box').boundingBox(), await panel.boundingBox()]
+  assert.ok(side.x >= plot.x + plot.width && plot.width < wide, 'el panel va a la derecha, sin tapar la gráfica')
+  await page.click('#pause')
+  for (let i = 0; i < 3; i++) await page.click('#reference-save')
+  for (let i = 0; i < 8; i++) await page.click('#mark-dominant')
+  assert.ok(await fits(), 'una lista larga se desplaza dentro del panel')
+  assert.ok(await page.locator('.panel-body').evaluate((e) => e.scrollWidth <= e.clientWidth), 'desborda el panel a lo ancho')
+  await shot(page, 'panel-listas')
+  await page.locator('.panel-body').evaluate((e) => (e.scrollTop = 0))
+  await shot(page, 'panel-abierto')
+  await page.reload()
+  assert.ok(await panel.isVisible(), 'se recuerda abierto')
+  await toggle.click()
+  await page.reload()
+  assert.ok(await panel.isHidden(), 'se recuerda cerrado')
+
+  // Pulsar una marca en la gráfica abre el panel para editar su nombre.
+  const { width } = await page.locator('#plot').boundingBox()
+  await page.locator('#plot').click({ position: { x: 42 + (Math.log(50) / Math.log(1000)) * (width - 56), y: 60 } })
+  assert.match(await focused(page), /^Nombre de la marca/)
+  await toggle.click()
+
+  // Sin sitio a la derecha, el contenido va debajo aunque se dejara cerrado.
+  await page.setViewportSize({ width: 800, height: 760 })
+  assert.ok(await toggle.isHidden() && await panel.isVisible())
+  assert.ok((await panel.boundingBox()).y > (await page.locator('#mic').boundingBox()).y)
+  await shotFull(page, 'panel-estrecho')
+})
+scenario('maximizar en el ordenador', { tone: true, context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
+  const button = page.locator('#spectrum-box .maximize')
+  const native = () => page.evaluate(() => document.fullscreenElement !== null)
+  const height = (id) => page.locator(id).evaluate((e) => e.offsetHeight)
+  await startTone(page)
+  await page.focus('#spectrum-box .resizer')
+  await page.keyboard.press('ArrowUp')
+  const before = await height('#spectrum-box')
+  await button.click()
+  await page.waitForFunction(() => document.fullscreenElement !== null)
+  await page.waitForTimeout(300)
+  assert.equal(await button.getAttribute('aria-label'), 'Restaurar espectro')
+  const [stage, tall, size] = [
+    await page.locator('.stage').boundingBox(), await height('#spectrum-box'),
+    await page.evaluate(() => [innerWidth, innerHeight]),
+  ]
+  assert.deepEqual([stage.x, stage.y, stage.width, stage.height], [0, 0, ...size])
+  assert.ok(tall > size[1] - 100, `altura: ${tall}`)
+  assert.ok(await page.locator('#spectrogram').isHidden(), 'solo una a la vez')
+  await shot(page, 'maximizado')
+  // Se puede marcar; pulsar la marca no lleva al panel, que está tapado.
+  const position = { x: 300, y: 100 }
+  await page.locator('#plot').click({ position })
+  await page.locator('#plot').click({ position })
+  assert.equal(await page.locator('#marks li').count(), 1)
+  assert.equal(await focused(page), 'plot')
+  await page.evaluate(() => document.exitFullscreen()) // como Escape en un navegador real
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-maximized'))
+  assert.equal(await height('#spectrum-box'), before, 'recupera la altura elegida')
+  assert.equal(await page.locator('[inert]').count(), 0)
+
+  await button.click()
+  await page.waitForFunction(() => document.fullscreenElement !== null)
+  await button.click()
+  await page.waitForFunction(() => document.fullscreenElement === null)
+  assert.equal(await button.getAttribute('aria-label'), 'Maximizar espectro')
+  await page.click('#spectrogram-box .maximize')
+  await page.waitForTimeout(500)
+  assert.ok(await page.locator('#plot').isHidden() && await height('#spectrogram-box') > size[1] - 100)
+  await shot(page, 'maximizado-espectrograma')
+  await page.click('#spectrogram-box .maximize')
+  await page.waitForFunction(() => document.fullscreenElement === null)
+  assert.equal(await native(), false)
+})
+scenario('maximizar en el iPhone, sin pantalla completa nativa', { tone: true, context: { viewport: { width: 390, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
+  await page.evaluate(() => { Element.prototype.requestFullscreen = undefined })
+  const cdp = await page.context().newCDPSession(page)
+  const insets = (top, left, bottom) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, left, bottom, right: left } })
+  await insets(59, 0, 34)
+  // La franja opaca cubre la barra de estado y el logo empieza por debajo de ella.
+  const strip = await page.evaluate(() => {
+    const { position, height, backgroundColor } = getComputedStyle(document.body, '::before')
+    return { position, height: parseFloat(height), same: backgroundColor === getComputedStyle(document.body).backgroundColor }
+  })
+  assert.deepEqual(strip, { position: 'fixed', height: 71, same: true })
+  assert.ok((await page.locator('.logo').boundingBox()).y >= strip.height)
+  await shot(page, 'iphone-arriba')
+  await startTone(page)
+  await page.evaluate(() => scrollTo(0, 60))
+  await shot(page, 'iphone-desplazado')
+  await page.locator('#spectrum-box .maximize').tap()
+  await page.waitForTimeout(500)
+  await shot(page, 'iphone-maximizado')
+  const inside = async (width, height) => {
+    for (const id of ['#spectrum-box', '#mic']) {
+      const b = await page.locator(id).boundingBox()
+      assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height && b.height >= 40, `${id}: ${JSON.stringify(b)}`)
+    }
+  }
+  await inside(390, 726)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await insets(0, 59, 21)
+  await page.waitForTimeout(500)
+  await inside(785, 369)
+  await shot(page, 'iphone-horizontal')
+  await page.locator('#spectrum-box .maximize').tap()
+  assert.ok(await page.locator('.readouts').isVisible())
+})
 scenario('campos sin zoom en pantallas táctiles', { context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } }, async (page) => {
   await page.locator('#plot').tap({ position: { x: 200, y: 100 } })
   const small = await page.evaluate(() => [...document.querySelectorAll('select, input[type=text]')]
     .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id || e.name))
   assert.deepEqual(small, [])
-  await page.selectOption('#theme', 'auto')
-  await page.selectOption('#fft-size', '16384')
+  await choose(page, '#theme', 'auto')
+  await choose(page, '#fft-size', '16384')
   await shotFull(page, 'tactil')
 })
 scenario('espectrograma fluido', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
@@ -891,7 +1068,7 @@ scenario('espectrograma fluido', { tone: true, context: { viewport: { width: 128
       return arc.call(this, x, y, ...rest)
     }
   })
-  await page.selectOption('#duration', '10')
+  await choose(page, '#duration', '10')
   await startTone(page)
   await page.waitForTimeout(1500)
   const { width } = await page.locator('#spectrogram').boundingBox()

@@ -10,6 +10,8 @@ import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
 import { binWeights, isWeighting, weightingDb, type Weighting } from './dsp/weighting'
 import { formatBand, formatDate, formatDb, formatDifference, formatExactHz, formatHz, formatSeconds } from './format'
 import { MarkList, markOrigin, type Mark } from './marks'
+import { setupPanel } from './panel'
+import { setupMaximize } from './maximize'
 import { PlotResizer } from './resizer'
 import { loadNumber, rememberChoice, saveNumber } from './settings'
 import { renderSnapshot } from './snapshot'
@@ -18,6 +20,7 @@ import { setupPwa } from './pwa'
 import { keepAwake } from './wake-lock'
 import { ReferenceRecorder, curveAt } from './reference'
 import { MAX_REFERENCES, ReferenceList, referenceName, type SavedReference } from './reference-list'
+import { setupSettingsWindow } from './settings-window'
 import { setupSplash } from './splash'
 import { SpectrogramView } from './spectrogram-view'
 import { SpectrumView } from './spectrum-view'
@@ -220,6 +223,12 @@ const marks = new MarkList(ui.marks, () => {
 
 setupCollapsible(byId('reference-toggle'), byId('reference-body'))
 const marksSection = setupCollapsible(ui.marksToggle, byId('marks-body'))
+const panel = setupPanel(byId('panel-toggle'))
+setupSettingsWindow(byId('settings'), byId('settings-toggle'), byId('settings-close'))
+const maximized = setupMaximize(
+  [ui.spectrumBox, ui.spectrogramBox],
+  [...document.querySelectorAll<HTMLElement>('.skip, header, #settings, #update, .readouts, #panel, footer')],
+)
 /** Cuántas hay, para saberlo también con la lista minimizada. */
 const countText = (count: number) => (count === 0 ? '' : `(${count})`)
 
@@ -304,6 +313,7 @@ function isActive(): boolean {
 function showStatus(text: string, error: boolean): void {
   ui.status.textContent = text
   ui.status.classList.toggle('error', error)
+  if (error) maximized.exit() // el aviso queda tapado por las gráficas
 }
 
 function renderState(): void {
@@ -516,6 +526,8 @@ for (const canvas of [ui.canvas, ui.spectrogram]) {
     pressed = null
     const near = markNear(canvas, event.offsetX, event.offsetY)
     if (near) {
+      if (maximized.active) return // su nombre se edita en el panel, que está tapado
+      panel.open()
       marksSection.expand() // minimizada no se podría editar su nombre
       marks.focus(near)
     } else addMarkAtCursor()

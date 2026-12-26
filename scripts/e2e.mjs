@@ -1,12 +1,13 @@
 // Verifica la app compilada en Edge real (o CHANNEL=chrome). Uso: npm run e2e
+// Con SITE=<dirección> revisa un sitio ya publicado en vez de dist/.
 // Con SHOTS=<carpeta> guarda capturas de pantalla.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
 const shots = process.env.SHOTS
-const server = await preview({ preview: { port: 0 } })
-const url = server.resolvedUrls.local[0]
+const server = process.env.SITE ? null : await preview({ preview: { port: 0 } })
+const url = process.env.SITE ?? server.resolvedUrls.local[0]
 const FAKE_MIC = ['--use-fake-device-for-media-stream']
 
 const number = (text) => Number(text.replace('−', '-').replace(/\./g, '').replace(',', '.').match(/-?[\d.]+/)?.[0])
@@ -257,5 +258,5 @@ await Promise.all([
     if (shots) await page.screenshot({ path: `${shots}/movil.png`, fullPage: true })
   }),
 ])
-await server.close()
+await server?.close()
 process.exit()

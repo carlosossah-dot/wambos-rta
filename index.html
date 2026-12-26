@@ -39,18 +39,31 @@
         </div>
       </dl>
 
-      <div class="plot">
+      <div class="plot" id="spectrum-box">
         <canvas id="plot" tabindex="0" role="slider" aria-label="Cursor de frecuencia"
           aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
           aria-describedby="plot-help"></canvas>
         <p id="message">Inicia el micrófono para ver el espectro. El audio se analiza en tu navegador y no se envía ni se graba.</p>
       </div>
-      <p id="plot-help" class="hidden">Usa las flechas para mover el cursor, Re Pág y Av Pág para saltar una octava y Escape para quitarlo.</p>
+      <p id="plot-help" class="hidden">Usa las flechas para mover el cursor, Re Pág y Av Pág para saltar una octava, Entrar para añadir una marca y Escape para quitar el cursor.</p>
+
+      <div class="plot" id="spectrogram-box">
+        <canvas id="spectrogram" tabindex="0" role="slider" aria-label="Cursor de frecuencia en el espectrograma"
+          aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
+          aria-describedby="plot-help"></canvas>
+      </div>
 
       <div class="controls">
         <div class="group">
           <button id="mic" class="primary" type="button">Iniciar micrófono</button>
           <button id="pause" type="button" disabled>Pausar</button>
+          <label>Ver
+            <select id="view">
+              <option value="both">Ambas gráficas</option>
+              <option value="spectrum">Espectro</option>
+              <option value="spectrogram">Espectrograma</option>
+            </select>
+          </label>
         </div>
         <div class="group">
           <button id="tone" type="button">Probar con un tono</button>
@@ -80,7 +93,29 @@
             </select>
           </label>
         </div>
+        <div class="group" id="spectrogram-controls">
+          <label>Duración del espectrograma
+            <select id="duration">
+              <option value="10">10 s</option>
+              <option value="30" selected>30 s</option>
+              <option value="60">60 s</option>
+            </select>
+          </label>
+          <label>Color desde <output id="floor-value" for="floor">−100 dBFS</output>
+            <input id="floor" type="range" min="-120" max="-40" step="5" value="-100" />
+          </label>
+        </div>
       </div>
+
+      <section aria-labelledby="marks-title">
+        <div class="marks-head">
+          <h2 id="marks-title">Marcas</h2>
+          <button id="mark-dominant" type="button" disabled>Marcar frecuencia dominante</button>
+          <button id="marks-clear" type="button" hidden>Quitar todas</button>
+        </div>
+        <p id="marks-help">Haz clic en el espectro para marcar una frecuencia, o en el espectrograma para marcar también el momento.</p>
+        <ol id="marks"></ol>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

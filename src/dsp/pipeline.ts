@@ -20,6 +20,10 @@ export class SpectrumPipeline {
   readonly sampleRate: number
   /** Espectro suavizado en dBFS, por bin. */
   readonly level: Float32Array
+  /** Último espectro sin suavizar en dBFS, para el espectrograma. */
+  readonly instant: Float32Array
+  /** Espectros calculados. */
+  spectra = 0
   /** Picos en dBFS, por bin. */
   readonly peaks: Float32Array
   peakFallDbPerSecond: number
@@ -46,6 +50,7 @@ export class SpectrumPipeline {
     this.power = new Float32Array(bins)
     this.average = new Float64Array(bins)
     this.level = new Float32Array(bins)
+    this.instant = new Float32Array(bins)
     this.peaks = new Float32Array(bins)
     this.age = new Float32Array(bins)
     this.setSmoothing(options.smoothingSeconds)
@@ -70,13 +75,14 @@ export class SpectrumPipeline {
   }
 
   private readonly update = (): void => {
-    const { power, average, level, peaks, age, hopSeconds } = this
+    const { power, average, level, instant, peaks, age, hopSeconds } = this
     this.analyzer.power(this.window, power)
     // El primer espectro entra directo, sin subir desde el silencio.
     const keep = this.hasData ? this.keep : 0
     const fall = this.peakFallDbPerSecond * hopSeconds
     for (let k = 0; k < level.length; k++) {
       // Se promedia potencia, no dB: así el ruido no se subestima.
+      instant[k] = powerToDb(power[k])
       average[k] = keep * average[k] + (1 - keep) * power[k]
       level[k] = powerToDb(average[k])
       if (!this.hasData || level[k] >= peaks[k]) {
@@ -88,5 +94,6 @@ export class SpectrumPipeline {
       }
     }
     this.hasData = true
+    this.spectra++
   }
 }

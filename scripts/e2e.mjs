@@ -11,6 +11,7 @@ const FAKE_MIC = ['--use-fake-device-for-media-stream']
 
 const number = (text) => Number(text.replace('−', '-').replace(/\./g, '').replace(',', '.').match(/-?[\d.]+/)?.[0])
 const text = (page, id) => page.locator(`#${id}`).innerText()
+const shotFull = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }) : null)
 const shot = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png` }) : null)
 
 async function scenario(name, { args = [], context = {} }, body) {
@@ -96,11 +97,81 @@ await Promise.all([
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#message').textContent.includes('ningún micrófono'))
   }),
+  scenario('espectrograma y marcas', { context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+    const box = async (id) => page.locator(id).boundingBox()
+    // Posición de una frecuencia y brillo del espectrograma en ese punto.
+    const xOf = (hz, width) => 42 + (Math.log(hz / 20) / Math.log(1000)) * (width - 56)
+    const brightness = (hz, y) => page.locator('#spectrogram').evaluate((c, [x, y]) => {
+      const r = c.width / c.clientWidth
+      const d = c.getContext('2d').getImageData(Math.round(x * r) - 2, Math.round(y * r), 5, 1).data
+      let max = 0
+      for (let i = 0; i < d.length; i += 4) max = Math.max(max, d[i] + d[i + 1] + d[i + 2])
+      return max
+    }, [xOf(hz, gram.width), y])
+    let gram = await box('#spectrogram')
+    await page.selectOption('#duration', '10')
+    await page.click('#tone')
+    await page.waitForTimeout(2500)
+    await page.fill('#tone-hz', '5000')
+    await page.waitForTimeout(2000)
+    await page.click('#pause')
+    gram = await box('#spectrogram')
+    const plotHeight = gram.height - 48
+    const recent = 22 + plotHeight * 0.08
+    const older = 22 + plotHeight * 0.32
+    assert.ok(await brightness(5000, recent) > 400 && await brightness(1000, recent) < 200, 'lo reciente debe ser 5 kHz')
+    assert.ok(await brightness(1000, older) > 400 && await brightness(5000, older) < 200, 'lo anterior debe ser 1 kHz')
+
+    // Marca en el espectrograma, en pausa: conserva frecuencia, nivel y hora.
+    await page.locator('#spectrogram').click({ position: { x: xOf(1000, gram.width), y: older } })
+    const first = page.locator('#marks li').nth(0)
+    assert.match(await first.innerText(), /A las \d+:\d\d:\d\d: −(6|7),\d dBFS/)
+    // Repetir el clic selecciona la marca en vez de duplicarla.
+    await page.locator('#spectrogram').click({ position: { x: xOf(1000, gram.width), y: older } })
+    assert.equal(await page.locator('#marks li').count(), 1)
+    await page.keyboard.type('Tono <b>1</b>')
+    // Marca en el espectro, por teclado y con el botón.
+    const plot = await box('#plot')
+    await page.locator('#plot').click({ position: { x: xOf(200, plot.width), y: 90 } })
+    assert.match(await page.locator('#marks li').nth(1).innerText(), /(19|20)\d,\d Hz/)
+    await page.click('#mark-dominant')
+    assert.match(await page.locator('#marks li').nth(2).innerText(), /5,00 kHz/)
+    await page.focus('#plot')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Enter')
+    assert.equal(await page.locator('#marks li').count(), 4)
+    assert.deepEqual(await box('#spectrogram'), gram, 'añadir marcas mueve las gráficas')
+    // Arrastrar mueve el cursor sin marcar.
+    await page.mouse.move(plot.x + 300, plot.y + 80)
+    await page.mouse.down()
+    await page.mouse.move(plot.x + 400, plot.y + 80, { steps: 4 })
+    await page.mouse.up()
+    assert.equal(await page.locator('#marks li').count(), 4)
+    await page.mouse.move(plot.x + xOf(600, plot.width), gram.y + older)
+    await shotFull(page, 'marcas')
+    await page.locator('#marks li button').nth(3).click()
+
+    for (const [view, spectrum, spectrogram] of [['spectrogram', false, true], ['spectrum', true, false], ['both', true, true]]) {
+      await page.selectOption('#view', view)
+      assert.equal(await page.locator('#plot').isVisible(), spectrum)
+      assert.equal(await page.locator('#spectrogram').isVisible(), spectrogram)
+    }
+    await page.waitForTimeout(100)
+    assert.ok(await brightness(1000, older) > 400, 'al volver a mostrarlo se conserva la historia')
+
+    await page.reload()
+    assert.equal(await page.locator('#marks li').count(), 3)
+    assert.equal(await page.locator('#marks input').first().inputValue(), 'Tono <b>1</b>')
+    page.on('dialog', (d) => d.accept())
+    await page.click('#marks-clear')
+    assert.equal(await page.locator('#marks li').count(), 0)
+  }),
   scenario('móvil sin desbordamiento', { context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
     await page.tap('#tone')
     await page.waitForTimeout(1200)
     await page.locator('#plot').tap({ position: { x: 200, y: 100 } })
     assert.match(await text(page, 'cursor-hz'), /Hz/)
+    assert.ok((await page.locator('#view').boundingBox()).width > 150, 'selector de vista cortado')
     assert.ok(await page.evaluate(() => Math.abs(plot.width - plot.clientWidth * devicePixelRatio) <= 2), 'canvas borroso')
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'desborda a lo ancho')
     if (shots) await page.screenshot({ path: `${shots}/movil.png`, fullPage: true })

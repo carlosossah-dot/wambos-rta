@@ -18,9 +18,18 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 `dist/` es un sitio estático con rutas relativas: funciona en la raíz de un dominio o en una subcarpeta. Súbelo a cualquier alojamiento estático (Cloudflare Pages, Netlify, GitHub Pages) con `npm run build` como comando y `dist` como carpeta de salida. **Tiene que servirse por HTTPS**: sin él, el navegador bloquea el micrófono.
 
+## Marcas
+
+- Clic en el espectro (o Entrar con el cursor puesto): marca una frecuencia.
+- Clic en el espectrograma: marca frecuencia y momento. Es más fácil si antes pulsas **Pausar**.
+- Clic sobre una marca: permite cambiarle el nombre.
+
+Las marcas se guardan en el navegador. El audio y el espectrograma no: al detener la captura o recargar se conserva la hora de cada marca, pero ya no su punto en la gráfica.
+
 ## Cómo mide
 
 - Ventana Hann, avance de 1024 muestras y FFT de 4096, 8192 o 16384. A 48 kHz son 11,7, 5,9 o 2,9 Hz por bin.
 - Un seno de amplitud máxima en el centro de un bin marca 0 dBFS. Entre dos bins, la curva puede quedar hasta 1,4 dB por debajo; la lectura de frecuencia dominante corrige esa diferencia.
 - El suavizado promedia potencia. Los picos esperan 1,5 s y caen 12 dB/s, o se retienen hasta reiniciarlos.
+- El espectrograma guarda los últimos 60 s de captura, sin suavizado y con resolución de 0,5 dB. Lo más reciente está arriba.
 - El nivel es relativo al máximo digital (dBFS). El micrófono no está calibrado, así que **no sirve como sonómetro**.

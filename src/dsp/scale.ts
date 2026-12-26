@@ -58,3 +58,11 @@ export class ColumnMap {
     }
   }
 }
+
+/** Nivel en una frecuencia, interpolado entre bins; null por encima de Nyquist. */
+export function levelAt(db: Float32Array, hz: number, sampleRate: number, fftSize: number): number | null {
+  const bin = (hz * fftSize) / sampleRate
+  if (bin > db.length - 1) return null
+  const k = Math.min(db.length - 2, Math.floor(bin))
+  return db[k] + (db[k + 1] - db[k]) * (bin - k)
+}

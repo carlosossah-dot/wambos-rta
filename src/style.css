@@ -11,6 +11,8 @@
   --fill-top: rgb(11 122 105 / 0.42);
   --fill-bottom: rgb(11 122 105 / 0.06);
   --peak: #b4550a;
+  --mark: #7a3fb0;
+  --on-mark: #ffffff;
   --grid: #d3dcda;
   --grid-minor: #ebf0ef;
 }
@@ -28,6 +30,8 @@
   --fill-top: rgb(63 211 186 / 0.4);
   --fill-bottom: rgb(63 211 186 / 0.04);
   --peak: #f0a04b;
+  --mark: #cfa4f5;
+  --on-mark: #240c3a;
   --grid: #2a3835;
   --grid-minor: #1a2523;
 }
@@ -105,11 +109,16 @@ dd {
 
 .plot {
   position: relative;
-  flex: 1;
-  min-height: 260px;
+  /* Depende de la ventana y no de la lista de marcas: añadir una no mueve las gráficas. */
+  height: max(230px, (100dvh - 400px) / 2);
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
+}
+
+#spectrum-box:has(~ #spectrogram-box[hidden]),
+#spectrum-box[hidden] ~ #spectrogram-box {
+  height: max(300px, 100dvh - 388px);
 }
 
 canvas {
@@ -133,6 +142,12 @@ canvas {
   background: var(--surface);
   text-align: center;
   pointer-events: none;
+}
+
+#spectrogram {
+  /* El fondo de la cascada es oscuro en los dos temas. */
+  --mark: #dcb8fa;
+  --on-mark: #240c3a;
 }
 
 .controls {
@@ -161,7 +176,7 @@ label {
 
 button,
 select,
-input[type='number'] {
+input:is([type='number'], [type='text']) {
   height: 40px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -231,6 +246,70 @@ button.primary {
   outline-offset: 2px;
 }
 
+h2 {
+  font-size: 16px;
+}
+
+section {
+  padding-top: 8px;
+}
+
+.marks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+#marks-help {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+#marks {
+  padding: 0;
+  list-style: none;
+}
+
+#marks li {
+  display: grid;
+  grid-template-columns: 28px minmax(120px, 260px) 90px 150px 1fr auto;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  padding: 1px 0;
+  border-radius: 4px;
+  background: var(--mark);
+  color: var(--on-mark);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+#marks input {
+  width: 100%;
+  min-width: 0;
+}
+
+.mark-hz {
+  font-weight: 600;
+}
+
+.mark-level,
+.mark-origin {
+  color: var(--muted);
+}
+
+.mark-level b {
+  color: var(--text);
+  font-weight: 500;
+}
+
 .hidden {
   position: absolute;
   width: 1px;
@@ -272,10 +351,27 @@ button.primary {
     min-height: 1.3em;
     margin-left: 0;
     font-size: 15px;
+    white-space: normal;
+  }
+
+  #marks li {
+    grid-template-columns: 28px 1fr auto;
+  }
+
+  #marks li > .mark-hz {
+    grid-column: 2;
+  }
+
+  #marks li > :is(.mark-level, .mark-origin) {
+    grid-column: 2 / -1;
+  }
+
+  #marks li > button {
+    grid-area: 1 / 3;
   }
 
   .plot {
-    min-height: 300px;
+    height: 300px;
   }
 
   .group {
@@ -284,6 +380,10 @@ button.primary {
 
   .group > * {
     flex: 1;
+  }
+
+  .group > label:has(#view) {
+    flex-basis: 100%;
   }
 
   .group :is(select, input[type='range']) {

@@ -14,3 +14,7 @@ export function formatDb(db: number): string {
   if (db <= -199) return 'sin señal'
   return `${one.format(db).replace('-', '−')} dBFS`
 }
+
+export function formatSeconds(seconds: number): string {
+  return `${one.format(seconds)} s`
+}

@@ -1,11 +1,7 @@
 import { ColumnMap, MAX_DB, MIN_DB, MAX_HZ, MIN_HZ, hzToUnit, unitToHz } from './dsp/scale'
 import type { SpectrumPipeline } from './dsp/pipeline'
-
-const X_LABELS: [number, string][] = [
-  [20, '20'], [50, '50'], [100, '100'], [200, '200'], [500, '500'],
-  [1000, '1k'], [2000, '2k'], [5000, '5k'], [10000, '10k'], [20000, '20k'],
-]
-const MARGIN = { left: 42, right: 14, top: 22, bottom: 26 }
+import type { Mark } from './marks'
+import { X_LABELS, drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
 
 /** Dibuja en píxeles físicos. La rejilla se guarda aparte y solo se rehace al cambiar tamaño o tema. */
 export class SpectrumView {
@@ -13,41 +9,25 @@ export class SpectrumView {
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly grid = document.createElement('canvas')
-  private ratio = 1
-  private left = 0
-  private top = 0
-  private width = 1
-  private height = 1
+  private area: PlotArea = plotArea(1, 1, 1)
   private levels = new Float32Array(1)
   private peaks = new Float32Array(1)
   private map: ColumnMap | null = null
-  private colors = { trace: '', peak: '', cursor: '' }
+  private colors = { trace: '', peak: '', cursor: '', mark: '', onMark: '', font: '' }
   private fill: CanvasGradient | string = ''
 
   constructor(canvas: HTMLCanvasElement, onResize: () => void) {
     this.canvas = canvas
     this.ctx = canvas.getContext('2d')!
-    const observer = new ResizeObserver(([entry]) => {
-      const box = entry.devicePixelContentBoxSize?.[0]
-      const css = entry.contentRect
-      if (css.width === 0 || css.height === 0) return
-      const width = Math.round(css.width * devicePixelRatio)
-      const height = Math.round(css.height * devicePixelRatio)
-      // La medida exacta evita bordes borrosos, pero el modo móvil de Chromium la da sin escalar.
-      const exact = box && Math.abs(box.inlineSize - width) <= 2 && Math.abs(box.blockSize - height) <= 2
-      this.resize(exact ? box.inlineSize : width, exact ? box.blockSize : height, css.width)
+    observeSize(canvas, (width, height, ratio) => {
+      this.resize(width, height, ratio)
       onResize()
     })
-    try {
-      observer.observe(canvas, { box: 'device-pixel-content-box' })
-    } catch {
-      observer.observe(canvas) // Safari sin device-pixel-content-box
-    }
   }
 
   /** Posición horizontal en píxeles CSS, relativa al canvas → frecuencia. */
   xToHz(cssX: number): number {
-    const unit = (cssX * this.ratio - this.left) / this.width
+    const unit = (cssX * this.area.ratio - this.area.left) / this.area.width
     return unitToHz(Math.min(1, Math.max(0, unit)))
   }
 
@@ -58,13 +38,14 @@ export class SpectrumView {
     return value === -Infinity ? null : value
   }
 
-  draw(data: SpectrumPipeline | null, showPeaks: boolean): void {
+  draw(data: SpectrumPipeline | null, showPeaks: boolean, marks: readonly Mark[]): void {
     const { ctx } = this
+    const { ratio, width } = this.area
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
     if (this.grid.width > 0) ctx.drawImage(this.grid, 0, 0)
     if (data?.hasData) {
-      if (this.map?.columns !== this.width || this.map.sampleRate !== data.sampleRate || this.map.fftSize !== data.fftSize) {
-        this.map = new ColumnMap(this.width, data.sampleRate, data.fftSize)
+      if (this.map?.columns !== width || this.map.sampleRate !== data.sampleRate || this.map.fftSize !== data.fftSize) {
+        this.map = new ColumnMap(width, data.sampleRate, data.fftSize)
       }
       this.map.reduce(data.level, this.levels)
       ctx.lineJoin = 'round'
@@ -73,18 +54,19 @@ export class SpectrumView {
       ctx.fill()
       this.trace(this.levels, false)
       ctx.strokeStyle = this.colors.trace
-      ctx.lineWidth = 1.5 * this.ratio
+      ctx.lineWidth = 1.5 * ratio
       ctx.stroke()
       if (showPeaks) {
         this.map.reduce(data.peaks, this.peaks)
         this.trace(this.peaks, false)
         ctx.strokeStyle = this.colors.peak
-        ctx.lineWidth = this.ratio
+        ctx.lineWidth = ratio
         ctx.stroke()
       }
     } else {
       this.map = null
     }
+    this.drawMarks(marks)
     this.drawCursor()
   }
 
@@ -92,40 +74,37 @@ export class SpectrumView {
   refreshTheme(): void {
     const style = getComputedStyle(this.canvas)
     const color = (name: string) => style.getPropertyValue(name).trim()
-    this.colors = { trace: color('--trace'), peak: color('--peak'), cursor: color('--text') }
-    const gradient = this.ctx.createLinearGradient(0, this.top, 0, this.top + this.height)
+    this.colors = { trace: color('--trace'), peak: color('--peak'), cursor: color('--text'), mark: color('--mark'), onMark: color('--on-mark'), font: style.fontFamily }
+    const gradient = this.ctx.createLinearGradient(0, this.area.top, 0, this.area.top + this.area.height)
     gradient.addColorStop(0, color('--fill-top'))
     gradient.addColorStop(1, color('--fill-bottom'))
     this.fill = gradient
     this.drawGrid(color('--grid'), color('--grid-minor'), color('--muted'), style.fontFamily)
   }
 
-  private resize(width: number, height: number, cssWidth: number): void {
-    this.ratio = width / cssWidth
+  private resize(width: number, height: number, ratio: number): void {
     this.canvas.width = this.grid.width = width
     this.canvas.height = this.grid.height = height
-    this.left = Math.round(MARGIN.left * this.ratio)
-    this.top = Math.round(MARGIN.top * this.ratio)
-    this.width = Math.max(1, width - this.left - Math.round(MARGIN.right * this.ratio))
-    this.height = Math.max(1, height - this.top - Math.round(MARGIN.bottom * this.ratio))
-    this.levels = new Float32Array(this.width)
-    this.peaks = new Float32Array(this.width)
+    this.area = plotArea(width, height, ratio)
+    this.levels = new Float32Array(this.area.width)
+    this.peaks = new Float32Array(this.area.width)
     this.map = null
     this.refreshTheme()
   }
 
   private column(hz: number): number {
-    return Math.min(this.width - 1, Math.max(0, Math.floor(hzToUnit(hz) * this.width)))
+    return Math.min(this.area.width - 1, Math.max(0, Math.floor(hzToUnit(hz) * this.area.width)))
   }
 
   private y(db: number): number {
     const clamped = Math.min(MAX_DB, Math.max(MIN_DB, db))
-    return this.top + ((MAX_DB - clamped) / (MAX_DB - MIN_DB)) * this.height
+    return this.area.top + ((MAX_DB - clamped) / (MAX_DB - MIN_DB)) * this.area.height
   }
 
   private trace(values: Float32Array, closed: boolean): void {
-    const { ctx, left } = this
-    const floor = this.top + this.height
+    const { ctx } = this
+    const { left } = this.area
+    const floor = this.area.top + this.area.height
     ctx.beginPath()
     if (closed) ctx.moveTo(left, floor)
     let x = 0
@@ -136,16 +115,31 @@ export class SpectrumView {
     }
   }
 
+  private drawMarks(marks: readonly Mark[]): void {
+    const { ctx, area, colors } = this
+    for (const mark of marks) {
+      const x = markX(mark, area)
+      ctx.strokeStyle = colors.mark
+      ctx.lineWidth = area.ratio
+      ctx.beginPath()
+      ctx.moveTo(x, area.top - 2 * area.ratio)
+      ctx.lineTo(x, area.top + area.height)
+      ctx.stroke()
+      drawBadge(ctx, x, 11 * area.ratio, area.ratio, mark.id, colors.mark, colors.onMark, colors.font)
+    }
+  }
+
   private drawCursor(): void {
     if (this.cursorHz === null) return
-    const { ctx, ratio } = this
-    const x = this.left + this.column(this.cursorHz) + 0.5
+    const { ctx } = this
+    const { ratio, left, top, height } = this.area
+    const x = left + this.column(this.cursorHz) + 0.5
     ctx.strokeStyle = this.colors.cursor
     ctx.lineWidth = ratio
     ctx.globalAlpha = 0.55
     ctx.beginPath()
-    ctx.moveTo(x, this.top)
-    ctx.lineTo(x, this.top + this.height)
+    ctx.moveTo(x, top)
+    ctx.lineTo(x, top + height)
     ctx.stroke()
     ctx.globalAlpha = 1
     const level = this.cursorLevel()
@@ -158,10 +152,9 @@ export class SpectrumView {
 
   private drawGrid(major: string, minor: string, text: string, font: string): void {
     const ctx = this.grid.getContext('2d')!
-    const { left, top, width, height, ratio } = this
+    const { left, top, width, height, ratio } = this.area
     const line = Math.max(1, Math.round(ratio))
     const right = left + width
-    const bottom = top + height
     ctx.clearRect(0, 0, this.grid.width, this.grid.height)
     const vertical = (hz: number) => ctx.fillRect(Math.round(left + hzToUnit(hz) * width), top, line, height)
 
@@ -183,18 +176,7 @@ export class SpectrumView {
     }
     ctx.textAlign = 'left'
     ctx.fillText('dBFS', 4 * ratio, 8 * ratio)
-    // Omite las etiquetas que chocarían en pantallas estrechas.
-    ctx.textAlign = 'center'
-    const gap = 8 * ratio
-    let used = -Infinity
-    for (const [hz, label] of X_LABELS) {
-      const shown = hz === 20 ? '20 Hz' : label
-      const half = ctx.measureText(shown).width / 2
-      const x = Math.min(this.grid.width - half - ratio, left + hzToUnit(hz) * width)
-      if (x - half < used + gap) continue
-      ctx.fillText(shown, x, bottom + 14 * ratio)
-      used = x + half
-    }
+    drawFrequencyLabels(ctx, this.area)
     ctx.fillStyle = major
     ctx.fillRect(right, top, line, height)
   }

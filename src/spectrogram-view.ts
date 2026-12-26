@@ -1,0 +1,259 @@
+import { byteToDb, type SpectrogramHistory } from './dsp/history'
+import { hzToUnit, unitToHz } from './dsp/scale'
+import type { Mark } from './marks'
+import { drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
+
+/** Colores de menor a mayor nivel; la luminosidad siempre crece. */
+const STOPS = [[9, 16, 20], [18, 58, 74], [22, 122, 122], [92, 186, 110], [228, 214, 92], [255, 250, 214]]
+/** Decibelios entre el color más oscuro y el más claro. */
+const COLOR_SPAN_DB = 80
+/** Filas de imagen aproximadas para cualquier duración. */
+const IMAGE_ROWS = 480
+
+function colorAt(unit: number): number[] {
+  const at = Math.min(1, Math.max(0, unit)) * (STOPS.length - 1)
+  const i = Math.min(STOPS.length - 2, Math.floor(at))
+  return STOPS[i].map((from, c) => Math.round(from + (STOPS[i + 1][c] - from) * (at - i)))
+}
+
+/**
+ * Cascada: lo más reciente arriba. Cada fila se pinta una sola vez en una
+ * imagen circular; desplazarse es solo volver a copiarla.
+ */
+export class SpectrogramView {
+  cursorHz: number | null = null
+  /** Altura del cursor, de 0 (ahora) a 1 (lo más antiguo); null si está en la otra gráfica. */
+  cursorDepth: number | null = null
+  private readonly canvas: HTMLCanvasElement
+  private readonly ctx: CanvasRenderingContext2D
+  private readonly image = document.createElement('canvas')
+  private readonly imageCtx = this.image.getContext('2d')!
+  private readonly palette = new Uint8ClampedArray(256 * 4)
+  private area: PlotArea = plotArea(1, 1, 1)
+  private history: SpectrogramHistory | null = null
+  private seconds = 30
+  private floorDb = -100
+  private stale = true
+  private painted = 0
+  private rowsPerLine = 1
+  private line = new Uint8Array(1)
+  private pixels: ImageData | null = null
+  private colors = { text: '', mark: '', onMark: '', font: '' }
+
+  constructor(canvas: HTMLCanvasElement, onResize: () => void) {
+    this.canvas = canvas
+    this.ctx = canvas.getContext('2d')!
+    observeSize(canvas, (width, height, ratio) => {
+      canvas.width = width
+      canvas.height = height
+      this.area = plotArea(width, height, ratio)
+      this.refreshTheme()
+      onResize()
+    })
+  }
+
+  setDuration(seconds: number): void {
+    this.seconds = seconds
+    this.stale = true
+  }
+
+  setFloor(db: number): void {
+    this.floorDb = db
+    this.stale = true
+  }
+
+  refreshTheme(): void {
+    const style = getComputedStyle(this.canvas)
+    const color = (name: string) => style.getPropertyValue(name).trim()
+    this.colors = { text: color('--muted'), mark: color('--mark'), onMark: color('--on-mark'), font: style.fontFamily }
+  }
+
+  xToHz(cssX: number): number {
+    return unitToHz(Math.min(1, Math.max(0, (cssX * this.area.ratio - this.area.left) / this.area.width)))
+  }
+
+  yToDepth(cssY: number): number {
+    return Math.min(1, Math.max(0, (cssY * this.area.ratio - this.area.top) / this.area.height))
+  }
+
+  secondsAgo(depth: number): number {
+    return depth * this.seconds
+  }
+
+  /** Fila que está a esa altura, o null si todavía no hay datos ahí. */
+  depthToRow(depth: number): number | null {
+    if (!this.history) return null
+    const row = Math.ceil(this.history.count - depth * this.visibleRows()) - 1
+    return this.history.has(row) ? row : null
+  }
+
+  levelAt(hz: number, row: number): number | null {
+    const columns = this.history?.columns ?? 0
+    return this.history?.levelDb(row, Math.min(columns - 1, Math.floor(hzToUnit(hz) * columns))) ?? null
+  }
+
+  /** Posición vertical de una fila en píxeles CSS, o null si ya salió de la vista. */
+  rowToY(row: number): number | null {
+    if (!this.history) return null
+    const depth = (this.history.count - row - 0.5) / this.visibleRows()
+    return depth < 0 || depth > 1 ? null : (this.area.top + depth * this.area.height) / this.area.ratio
+  }
+
+  draw(history: SpectrogramHistory | null, marks: readonly Mark[]): void {
+    if (history !== this.history) {
+      this.history = history
+      this.stale = true
+    }
+    // Oculta: las filas nuevas se pintan al volver a mostrarla.
+    if (this.canvas.clientWidth === 0) return
+    const { ctx, area } = this
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    ctx.fillStyle = `rgb(${STOPS[0].join()})`
+    ctx.fillRect(area.left, area.top, area.width, area.height)
+    if (history) {
+      this.paintNewRows(history)
+      this.copyImage(history)
+    }
+    this.drawAxes()
+    this.drawMarks(marks)
+    this.drawCursor()
+  }
+
+  private visibleRows(): number {
+    return this.seconds / (this.history?.rowSeconds ?? 1)
+  }
+
+  private rebuild(history: SpectrogramHistory): void {
+    const visible = this.visibleRows()
+    this.rowsPerLine = Math.max(1, Math.ceil(visible / IMAGE_ROWS))
+    this.image.width = history.columns
+    this.image.height = Math.ceil(visible / this.rowsPerLine) + 2
+    this.line = new Uint8Array(history.columns)
+    this.pixels = this.imageCtx.createImageData(history.columns, 1)
+    for (let i = 0; i < 256; i++) {
+      const [r, g, b] = colorAt((byteToDb(i) - this.floorDb) / COLOR_SPAN_DB)
+      this.palette.set([r, g, b, 255], i * 4)
+    }
+    this.painted = 0
+    this.stale = false
+  }
+
+  private paintNewRows(history: SpectrogramHistory): void {
+    if (this.stale) this.rebuild(history)
+    if (this.painted === history.count) return
+    const { rowsPerLine, line, palette, image } = this
+    const pixels = this.pixels!
+    const last = Math.floor((history.count - 1) / rowsPerLine)
+    // La última línea pudo quedar a medias: se repinta.
+    const first = Math.max(Math.floor(this.painted / rowsPerLine), last - image.height + 1)
+    for (let l = first; l <= last; l++) {
+      history.maxRows(l * rowsPerLine, (l + 1) * rowsPerLine, line)
+      for (let x = 0; x < line.length; x++) {
+        const from = line[x] * 4
+        const to = x * 4
+        pixels.data[to] = palette[from]
+        pixels.data[to + 1] = palette[from + 1]
+        pixels.data[to + 2] = palette[from + 2]
+        pixels.data[to + 3] = 255
+      }
+      this.imageCtx.putImageData(pixels, 0, this.slot(l))
+    }
+    this.painted = history.count
+  }
+
+  /** Las líneas nuevas van hacia arriba en la imagen circular. */
+  private slot(line: number): number {
+    return this.image.height - 1 - (line % this.image.height)
+  }
+
+  private copyImage(history: SpectrogramHistory): void {
+    if (history.count === 0) return
+    const { ctx, area, image, rowsPerLine } = this
+    const last = Math.floor((history.count - 1) / rowsPerLine)
+    const lineHeight = (rowsPerLine / this.visibleRows()) * area.height
+    const y = area.top + ((history.count - (last + 1) * rowsPerLine) / this.visibleRows()) * area.height
+    const slot = this.slot(last)
+    const below = image.height - slot
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(area.left, area.top, area.width, area.height)
+    ctx.clip()
+    ctx.drawImage(image, 0, slot, image.width, below, area.left, y, area.width, below * lineHeight)
+    if (slot > 0) {
+      ctx.drawImage(image, 0, 0, image.width, slot, area.left, y + below * lineHeight, area.width, slot * lineHeight)
+    }
+    ctx.restore()
+  }
+
+  private drawAxes(): void {
+    const { ctx, area, colors, seconds } = this
+    const { ratio, left, top, width, height } = area
+    ctx.fillStyle = colors.text
+    ctx.font = `${11 * ratio}px ${colors.font}`
+    ctx.textBaseline = 'middle'
+    drawFrequencyLabels(ctx, area)
+    ctx.textAlign = 'right'
+    const step = seconds / (seconds === 30 ? 3 : 2)
+    for (let s = 0; s <= seconds; s += step) {
+      ctx.fillText(s === 0 ? 'ahora' : `−${s} s`, left - 6 * ratio, top + (s / seconds) * height)
+    }
+    // Escala de color, arriba a la derecha.
+    const right = left + width
+    const high = `${Math.min(0, this.floorDb + COLOR_SPAN_DB)} dBFS`.replace('-', '−')
+    ctx.fillText(high, right, 11 * ratio)
+    const barWidth = 90 * ratio
+    const barLeft = right - ctx.measureText(high).width - 6 * ratio - barWidth
+    const top0dB = Math.min(1, -this.floorDb / COLOR_SPAN_DB)
+    for (let i = 0; i < 30; i++) {
+      ctx.fillStyle = `rgb(${colorAt((i / 29) * top0dB).join()})`
+      ctx.fillRect(barLeft + (i * barWidth) / 30, 6 * ratio, barWidth / 30 + 1, 10 * ratio)
+    }
+    ctx.fillStyle = colors.text
+    ctx.fillText(String(this.floorDb).replace('-', '−'), barLeft - 6 * ratio, 11 * ratio)
+  }
+
+  private drawMarks(marks: readonly Mark[]): void {
+    const { ctx, area, colors } = this
+    for (const mark of marks) {
+      const x = markX(mark, area)
+      if (mark.when === null) {
+        ctx.strokeStyle = colors.mark
+        ctx.lineWidth = area.ratio
+        ctx.setLineDash([4 * area.ratio, 4 * area.ratio])
+        ctx.beginPath()
+        ctx.moveTo(x, area.top)
+        ctx.lineTo(x, area.top + area.height)
+        ctx.stroke()
+        ctx.setLineDash([])
+        continue
+      }
+      const cssY = mark.row === null ? null : this.rowToY(mark.row)
+      if (cssY === null) continue
+      const y = cssY * area.ratio
+      ctx.strokeStyle = colors.mark
+      ctx.lineWidth = 2 * area.ratio
+      ctx.beginPath()
+      ctx.arc(x, y, 5 * area.ratio, 0, 2 * Math.PI)
+      ctx.stroke()
+      const side = x + 24 * area.ratio > area.left + area.width ? -1 : 1
+      drawBadge(ctx, x + side * 17 * area.ratio, y, area.ratio, mark.id, colors.mark, colors.onMark, colors.font)
+    }
+  }
+
+  private drawCursor(): void {
+    if (this.cursorHz === null) return
+    const { ctx, area } = this
+    const x = area.left + hzToUnit(this.cursorHz) * area.width
+    ctx.strokeStyle = 'rgb(255 255 255 / 0.65)'
+    ctx.lineWidth = area.ratio
+    ctx.beginPath()
+    ctx.moveTo(x, area.top)
+    ctx.lineTo(x, area.top + area.height)
+    if (this.cursorDepth !== null) {
+      const y = area.top + this.cursorDepth * area.height
+      ctx.moveTo(area.left, y)
+      ctx.lineTo(area.left + area.width, y)
+    }
+    ctx.stroke()
+  }
+}

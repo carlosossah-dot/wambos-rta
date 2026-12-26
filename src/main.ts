@@ -1,9 +1,12 @@
 import { AudioEngine, BLOCK_SIZE, type EngineState } from './audio/engine'
 import { ERROR_TEXT } from './audio/errors'
 import { findDominant } from './dsp/dominant'
+import { SpectrogramHistory } from './dsp/history'
 import { SpectrumPipeline } from './dsp/pipeline'
-import { MAX_HZ, MIN_HZ } from './dsp/scale'
-import { formatDb, formatExactHz, formatHz } from './format'
+import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
+import { formatDb, formatExactHz, formatHz, formatSeconds } from './format'
+import { MarkList, type Mark } from './marks'
+import { SpectrogramView } from './spectrogram-view'
 import { SpectrumView } from './spectrum-view'
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -11,6 +14,18 @@ const ui = {
   status: byId('status'),
   message: byId('message'),
   canvas: byId<HTMLCanvasElement>('plot'),
+  spectrogram: byId<HTMLCanvasElement>('spectrogram'),
+  spectrumBox: byId('spectrum-box'),
+  spectrogramBox: byId('spectrogram-box'),
+  spectrogramControls: byId('spectrogram-controls'),
+  view: byId<HTMLSelectElement>('view'),
+  duration: byId<HTMLSelectElement>('duration'),
+  floor: byId<HTMLInputElement>('floor'),
+  floorValue: byId('floor-value'),
+  marks: byId('marks'),
+  marksHelp: byId('marks-help'),
+  marksClear: byId<HTMLButtonElement>('marks-clear'),
+  markDominant: byId<HTMLButtonElement>('mark-dominant'),
   mic: byId<HTMLButtonElement>('mic'),
   tone: byId<HTMLButtonElement>('tone'),
   toneHz: byId<HTMLInputElement>('tone-hz'),
@@ -32,11 +47,17 @@ const PEAK_FALL_DB_PER_SECOND = 12
 const DOMINANT_THRESHOLD_DB = -100
 /** Los números cambian más despacio que la gráfica, para poder leerlos. */
 const READOUT_INTERVAL_MS = 120
+/** Columnas de frecuencia que guarda el espectrograma, sea cual sea el ancho de la ventana. */
+const HISTORY_COLUMNS = 1200
+const HISTORY_SECONDS = 60
 const IDLE_MESSAGE = ui.message.textContent
 
 let state: EngineState = { kind: 'idle' }
 let pipeline: SpectrumPipeline | null = null
 let paused = false
+let history: SpectrogramHistory | null = null
+let historyMap: ColumnMap | null = null
+const historyRow = new Float32Array(HISTORY_COLUMNS)
 
 // --- Dibujo: un cuadro solo cuando hay algo nuevo ---
 
@@ -50,11 +71,16 @@ function requestDraw(): void {
 
 function draw(now: number): void {
   frame = 0
-  view.draw(pipeline, ui.peakMode.value !== 'off')
+  drawViews()
   if (now - lastReadout >= READOUT_INTERVAL_MS) {
     lastReadout = now
     updateReadouts()
   }
+}
+
+function drawViews(): void {
+  view.draw(pipeline, ui.peakMode.value !== 'off', marks.items)
+  spectrogram.draw(history, marks.items)
 }
 
 /** Dibuja y actualiza los números sin esperar al intervalo. */
@@ -70,15 +96,41 @@ function updateReadouts(): void {
   ui.dominantHz.textContent = found ? formatExactHz(dominant.hz) : '—'
   ui.dominantDb.textContent = found ? formatDb(dominant.db) : ''
 
+  ui.markDominant.disabled = !found
+
   const hz = view.cursorHz
-  const level = view.cursorLevel()
   ui.cursorHz.textContent = hz === null ? '—' : formatHz(hz)
-  ui.cursorDb.textContent = level === null ? '' : formatDb(level)
+  ui.cursorDb.textContent = cursorDetail()
+  marks.updateLevels((markHz) =>
+    pipeline?.hasData ? levelAt(pipeline.level, markHz, pipeline.sampleRate, pipeline.fftSize) : null,
+  )
+}
+
+/** Nivel bajo el cursor; en el espectrograma, el que había en ese momento. */
+function cursorLevel(): number | null {
+  if (view.cursorHz === null) return null
+  if (spectrogram.cursorDepth !== null) {
+    const row = spectrogram.depthToRow(spectrogram.cursorDepth)
+    return row === null ? null : spectrogram.levelAt(view.cursorHz, row)
+  }
+  return pipeline?.hasData ? (view.cursorLevel() ?? null) : null
+}
+
+function cursorDetail(): string {
+  const level = cursorLevel()
+  if (level === null) return ''
+  if (spectrogram.cursorDepth === null) return formatDb(level)
+  return `${formatDb(level)}, hace ${formatSeconds(spectrogram.secondsAgo(spectrogram.cursorDepth))}`
 }
 
 const view = new SpectrumView(ui.canvas, () => {
   // Cambiar el tamaño borra el canvas: se redibuja antes de que se vea vacío.
-  view.draw(pipeline, ui.peakMode.value !== 'off')
+  view.draw(pipeline, ui.peakMode.value !== 'off', marks.items)
+})
+const spectrogram = new SpectrogramView(ui.spectrogram, () => spectrogram.draw(history, marks.items))
+const marks = new MarkList(ui.marks, () => {
+  renderMarks()
+  refreshNow()
 })
 
 // --- Audio ---
@@ -91,6 +143,7 @@ function createPipeline(sampleRate: number): void {
     smoothingSeconds: Number(ui.smoothing.value) / 1000,
     peakFallDbPerSecond: peakFall(),
   })
+  historyMap = new ColumnMap(HISTORY_COLUMNS, sampleRate, pipeline.fftSize)
 }
 
 function peakFall(): number {
@@ -101,15 +154,26 @@ const engine = new AudioEngine(
   (next) => {
     state = next
     paused = false
-    if (next.kind === 'running') createPipeline(next.sampleRate)
-    else pipeline = null
+    marks.detachRows()
+    if (next.kind === 'running') {
+      createPipeline(next.sampleRate)
+      history = new SpectrogramHistory(HISTORY_COLUMNS, HISTORY_SECONDS, BLOCK_SIZE / next.sampleRate)
+    } else {
+      pipeline = history = null
+    }
     renderState()
     refreshNow()
   },
   (samples, gap) => {
     if (paused || !pipeline) return
     if (gap) pipeline.discardPending()
+    const before = pipeline.spectra
     pipeline.push(samples)
+    // Bloque y avance miden lo mismo: sale como mucho un espectro por bloque.
+    if (pipeline.spectra !== before && history && historyMap) {
+      historyMap.reduce(pipeline.instant, historyRow)
+      history.push(historyRow, Date.now())
+    }
     requestDraw()
   },
 )
@@ -199,41 +263,128 @@ ui.fftSize.addEventListener('change', () => {
   if (pipeline) createPipeline(pipeline.sampleRate)
 })
 
-// --- Cursor ---
+ui.duration.addEventListener('change', () => {
+  spectrogram.setDuration(Number(ui.duration.value))
+  requestDraw()
+})
+ui.floor.addEventListener('input', () => {
+  const db = Number(ui.floor.value)
+  ui.floorValue.textContent = `−${-db} dBFS`
+  spectrogram.setFloor(db)
+  requestDraw()
+})
+ui.view.addEventListener('change', () => {
+  const choice = ui.view.value
+  ui.spectrumBox.hidden = choice === 'spectrogram'
+  ui.spectrogramBox.hidden = ui.spectrogramControls.hidden = choice === 'spectrum'
+  ;(ui.spectrumBox.hidden ? ui.spectrogramBox : ui.spectrumBox).append(ui.message)
+  setCursor(null)
+})
 
-function setCursor(hz: number | null): void {
-  view.cursorHz = hz
-  view.draw(pipeline, ui.peakMode.value !== 'off')
+// --- Cursor, compartido por las dos gráficas ---
+
+/** `depth` es la altura en el espectrograma; null si el cursor solo indica frecuencia. */
+function setCursor(hz: number | null, depth: number | null = null): void {
+  view.cursorHz = spectrogram.cursorHz = hz
+  spectrogram.cursorDepth = depth
+  drawViews()
   updateReadouts()
-  if (hz !== null) ui.canvas.setAttribute('aria-valuenow', hz.toFixed(1))
-  const level = view.cursorLevel()
-  ui.canvas.setAttribute(
-    'aria-valuetext',
-    hz === null ? 'Sin cursor' : level === null ? formatHz(hz) : `${formatHz(hz)}, ${formatDb(level)}`,
-  )
+  const text = hz === null ? 'Sin cursor' : [formatHz(hz), cursorDetail()].filter(Boolean).join(', ')
+  for (const canvas of [ui.canvas, ui.spectrogram]) {
+    if (hz !== null) canvas.setAttribute('aria-valuenow', hz.toFixed(1))
+    canvas.setAttribute('aria-valuetext', text)
+  }
 }
 
-const followPointer = (event: PointerEvent) => setCursor(view.xToHz(event.offsetX))
-ui.canvas.addEventListener('pointerdown', followPointer)
-ui.canvas.addEventListener('pointermove', followPointer)
-ui.canvas.addEventListener('pointerleave', (event) => {
-  // En pantallas táctiles el cursor se queda donde se levantó el dedo.
-  if (event.pointerType === 'mouse') setCursor(null)
-})
-ui.canvas.addEventListener('keydown', (event) => {
-  const octaves: Record<string, number> = {
-    ArrowLeft: -1 / 24, ArrowDown: -1 / 24, ArrowRight: 1 / 24, ArrowUp: 1 / 24, PageDown: -1, PageUp: 1,
-  }
-  let hz: number | null
-  if (event.key in octaves) {
-    hz = view.cursorHz === null ? 1000 : view.cursorHz * 2 ** octaves[event.key]
-    hz = Math.min(MAX_HZ, Math.max(MIN_HZ, hz))
+const KEY_OCTAVES: Record<string, number> = {
+  ArrowLeft: -1 / 24, ArrowDown: -1 / 24, ArrowRight: 1 / 24, ArrowUp: 1 / 24, PageDown: -1, PageUp: 1,
+}
+
+function onKey(event: KeyboardEvent): void {
+  let hz = view.cursorHz
+  if (event.key in KEY_OCTAVES) {
+    hz = hz === null ? 1000 : Math.min(MAX_HZ, Math.max(MIN_HZ, hz * 2 ** KEY_OCTAVES[event.key]))
   } else if (event.key === 'Home') hz = MIN_HZ
   else if (event.key === 'End') hz = MAX_HZ
   else if (event.key === 'Escape') hz = null
-  else return
+  else if (event.key === 'Enter' && hz !== null) {
+    if (!event.repeat) addMarkAtCursor()
+    event.preventDefault()
+    return
+  } else return
   event.preventDefault()
-  setCursor(hz)
+  setCursor(hz, hz === null ? null : spectrogram.cursorDepth)
+}
+
+/** Distancia en píxeles que separa un clic de un arrastre, y una marca de otra. */
+const CLICK_SLOP = 6
+
+for (const canvas of [ui.canvas, ui.spectrogram]) {
+  let pressed: { x: number; y: number } | null = null
+  const follow = (event: PointerEvent) =>
+    setCursor(pointHz(canvas, event.offsetX), canvas === ui.spectrogram ? spectrogram.yToDepth(event.offsetY) : null)
+  canvas.addEventListener('pointerdown', (event) => {
+    pressed = event.button === 0 ? { x: event.offsetX, y: event.offsetY } : null
+    follow(event)
+  })
+  canvas.addEventListener('pointermove', (event) => {
+    if (pressed && Math.hypot(event.offsetX - pressed.x, event.offsetY - pressed.y) > CLICK_SLOP) pressed = null
+    follow(event)
+  })
+  canvas.addEventListener('pointerup', (event) => {
+    if (!pressed) return
+    pressed = null
+    const near = markNear(canvas, event.offsetX, event.offsetY)
+    if (near) marks.focus(near)
+    else addMarkAtCursor()
+  })
+  canvas.addEventListener('pointercancel', () => (pressed = null))
+  canvas.addEventListener('pointerleave', (event) => {
+    pressed = null
+    // En pantallas táctiles el cursor se queda donde se levantó el dedo.
+    if (event.pointerType === 'mouse') setCursor(null)
+  })
+  canvas.addEventListener('keydown', onKey)
+}
+
+function pointHz(canvas: HTMLCanvasElement, x: number): number {
+  return canvas === ui.canvas ? view.xToHz(x) : spectrogram.xToHz(x)
+}
+
+// --- Marcas ---
+
+function addMarkAtCursor(): void {
+  const hz = view.cursorHz
+  if (hz === null) return
+  const depth = spectrogram.cursorDepth
+  const row = depth === null ? null : spectrogram.depthToRow(depth)
+  const time = row === null ? null : (history?.timeOf(row) ?? null)
+  const when = time === null ? null : new Date(time).toLocaleTimeString('es')
+  marks.add({ hz, db: cursorLevel(), when, row })
+}
+
+/** Marca que ya está bajo el puntero: un clic ahí la selecciona en vez de duplicarla. */
+function markNear(canvas: HTMLCanvasElement, x: number, y: number): Mark | undefined {
+  return marks.items.find((mark) => {
+    if (mark.hz < pointHz(canvas, x - CLICK_SLOP) || mark.hz > pointHz(canvas, x + CLICK_SLOP)) return false
+    if (canvas === ui.canvas || mark.when === null) return true
+    const markY = mark.row === null ? null : spectrogram.rowToY(mark.row)
+    return markY !== null && Math.abs(markY - y) <= CLICK_SLOP
+  })
+}
+
+function renderMarks(): void {
+  ui.marksClear.hidden = marks.items.length < 2
+  ui.marksHelp.hidden = marks.items.length > 0
+}
+
+ui.markDominant.addEventListener('click', () => {
+  if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, when: null, row: null })
+})
+ui.marksClear.addEventListener('click', () => {
+  if (!confirm(`¿Quitar las ${marks.items.length} marcas?`)) return
+  marks.clear()
+  ui.markDominant.focus()
 })
 
 // --- Tema ---
@@ -244,6 +395,7 @@ function applyTheme(): void {
   const choice = ui.theme.value
   document.documentElement.dataset.theme = choice === 'auto' ? (systemDark.matches ? 'dark' : 'light') : choice
   view.refreshTheme()
+  spectrogram.refreshTheme()
   requestDraw()
 }
 
@@ -267,4 +419,5 @@ ui.theme.addEventListener('change', () => {
 })
 systemDark.addEventListener('change', applyTheme)
 applyTheme()
+renderMarks()
 renderState()

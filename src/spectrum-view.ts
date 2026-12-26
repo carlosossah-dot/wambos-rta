@@ -1,3 +1,4 @@
+import { BAND_COUNT, bandAt, bandHigh, bandLow, type ThirdOctaveBands } from './dsp/bands'
 import { ColumnMap, MAX_DB, MIN_DB, MAX_HZ, MIN_HZ, hzToUnit, unitToHz } from './dsp/scale'
 import type { SpectrumPipeline } from './dsp/pipeline'
 import type { Mark } from './marks'
@@ -38,12 +39,16 @@ export class SpectrumView {
     return value === -Infinity ? null : value
   }
 
-  draw(data: SpectrumPipeline | null, showPeaks: boolean, marks: readonly Mark[]): void {
+  /** Con `bands` dibuja barras de 1/3 de octava en vez de la curva de la FFT. */
+  draw(data: SpectrumPipeline | null, bands: ThirdOctaveBands | null, showPeaks: boolean, marks: readonly Mark[]): void {
     const { ctx } = this
     const { ratio, width } = this.area
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
     if (this.grid.width > 0) ctx.drawImage(this.grid, 0, 0)
-    if (data?.hasData) {
+    if (bands) {
+      this.map = null
+      if (bands.hasData) this.drawBands(bands, showPeaks)
+    } else if (data?.hasData) {
       if (this.map?.columns !== width || this.map.sampleRate !== data.sampleRate || this.map.fftSize !== data.fftSize) {
         this.map = new ColumnMap(width, data.sampleRate, data.fftSize)
       }
@@ -67,7 +72,7 @@ export class SpectrumView {
       this.map = null
     }
     this.drawMarks(marks)
-    this.drawCursor()
+    if (!bands) this.drawCursor()
   }
 
   /** Relee los colores del CSS y rehace la rejilla. */
@@ -112,6 +117,32 @@ export class SpectrumView {
     if (closed) {
       ctx.lineTo(left + x, floor)
       ctx.closePath()
+    }
+  }
+
+  private drawBands(bands: ThirdOctaveBands, showPeaks: boolean): void {
+    const { ctx, colors } = this
+    const { left, top, width, height, ratio } = this.area
+    const floor = top + height
+    const selected = this.cursorHz === null ? -1 : bandAt(this.cursorHz)
+    const edge = (hz: number) => Math.round(left + Math.min(1, Math.max(0, hzToUnit(hz))) * width)
+    const gap = Math.max(1, Math.round(ratio))
+    for (let b = 0; b < BAND_COUNT; b++) {
+      const x = edge(bandLow(b)) + gap
+      const barWidth = Math.max(1, edge(bandHigh(b)) - x)
+      if (b === selected) {
+        ctx.globalAlpha = 0.12
+        ctx.fillStyle = colors.cursor
+        ctx.fillRect(x, top, barWidth, height)
+        ctx.globalAlpha = 1
+      }
+      const y = this.y(bands.level[b])
+      ctx.fillStyle = b === selected ? colors.cursor : colors.trace
+      ctx.fillRect(x, y, barWidth, floor - y)
+      if (showPeaks && bands.peaks[b] > MIN_DB) {
+        ctx.fillStyle = colors.peak
+        ctx.fillRect(x, this.y(bands.peaks[b]) - ratio, barWidth, 2 * ratio)
+      }
     }
   }
 

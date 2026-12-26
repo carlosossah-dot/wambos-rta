@@ -7,6 +7,8 @@ export interface Mark {
   name: string
   /** Nivel al crear la marca, si había señal. */
   db: number | null
+  /** El nivel es el de una banda de 1/3 de octava, no el de la FFT. */
+  band: boolean
   /** Hora del sonido marcado en el espectrograma; null si solo marca una frecuencia. */
   when: string | null
   /** Fila del espectrograma actual; null si esa captura ya terminó. */
@@ -34,6 +36,7 @@ export function parseMarks(json: string | null): Mark[] {
       hz: m.hz,
       name: typeof m.name === 'string' ? m.name : '',
       db: typeof m.db === 'number' ? m.db : null,
+      band: m.band === true,
       when: typeof m.when === 'string' ? m.when : null,
       row: null,
     }]
@@ -45,7 +48,7 @@ export class MarkList {
   items: Mark[]
   private readonly list: HTMLElement
   private readonly onChange: () => void
-  private readonly live = new Map<number, HTMLElement>()
+  private readonly live = new Map<number, { label: Text; value: HTMLElement }>()
 
   constructor(list: HTMLElement, onChange: () => void) {
     this.list = list
@@ -85,10 +88,12 @@ export class MarkList {
     this.list.querySelector<HTMLInputElement>(`[data-id="${mark.id}"] input`)?.focus()
   }
 
-  updateLevels(levelAt: (hz: number) => number | null): void {
+  updateLevels(label: string, levelAt: (hz: number) => number | null): void {
     for (const mark of this.items) {
       const level = levelAt(mark.hz)
-      this.live.get(mark.id)!.textContent = level === null ? '—' : formatDb(level)
+      const live = this.live.get(mark.id)!
+      if (live.label.data !== label) live.label.data = label
+      live.value.textContent = level === null ? '—' : formatDb(level)
     }
   }
 
@@ -138,12 +143,13 @@ export class MarkList {
     })
     row.append(name)
     cell('mark-hz', formatHz(mark.hz))
-    const now = cell('mark-level', 'Ahora ')
+    const now = cell('mark-level', '')
+    const label = document.createTextNode('Ahora ')
     const value = document.createElement('b')
     value.textContent = '—'
-    now.append(value)
-    this.live.set(mark.id, value)
-    const at = mark.when === null ? 'Al marcar' : `A las ${mark.when}`
+    now.append(label, value)
+    this.live.set(mark.id, { label, value })
+    const at = mark.when === null ? (mark.band ? 'Banda al marcar' : 'Al marcar') : `A las ${mark.when}`
     cell('mark-origin', mark.db === null ? (mark.when === null ? '' : at) : `${at}: ${formatDb(mark.db)}`)
     const remove = document.createElement('button')
     remove.type = 'button'

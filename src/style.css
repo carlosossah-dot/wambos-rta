@@ -301,7 +301,7 @@ section {
 
 #marks li {
   display: grid;
-  grid-template-columns: 28px minmax(120px, 260px) 90px 150px 1fr auto;
+  grid-template-columns: 28px minmax(120px, 260px) 90px 190px 1fr auto;
   align-items: center;
   gap: 4px 14px;
   padding: 8px 0;
@@ -410,7 +410,7 @@ section {
     flex: 1;
   }
 
-  .group > label:has(#view) {
+  .group > label:has(#view, #spectrum-mode) {
     flex-basis: 100%;
   }
 

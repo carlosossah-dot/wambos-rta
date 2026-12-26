@@ -15,6 +15,13 @@ export function formatDb(db: number): string {
   return `${one.format(db).replace('-', '−')} dBFS`
 }
 
+const nominal = new Intl.NumberFormat('es', { maximumFractionDigits: 2 })
+
+/** Nombre de una banda: «31,5 Hz», «1,25 kHz». */
+export function formatBand(hz: number): string {
+  return hz < 1000 ? `${nominal.format(hz)} Hz` : `${nominal.format(hz / 1000)} kHz`
+}
+
 export function formatSeconds(seconds: number): string {
   return `${one.format(seconds)} s`
 }

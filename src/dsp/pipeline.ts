@@ -1,4 +1,5 @@
 import { SpectrumAnalyzer, powerToDb } from './analyzer'
+import { PeakTracker } from './peaks'
 import { RingBuffer } from './ring-buffer'
 
 export interface PipelineOptions {
@@ -11,9 +12,6 @@ export interface PipelineOptions {
   peakFallDbPerSecond: number
 }
 
-/** Tiempo que un pico se mantiene antes de empezar a caer. */
-export const PEAK_HOLD_SECONDS = 1.5
-
 /** Muestras → ventanas → FFT → suavizado → picos. No reserva memoria al procesar. */
 export class SpectrumPipeline {
   readonly fftSize: number
@@ -24,8 +22,6 @@ export class SpectrumPipeline {
   readonly instant: Float32Array
   /** Espectros calculados. */
   spectra = 0
-  /** Picos en dBFS, por bin. */
-  readonly peaks: Float32Array
   peakFallDbPerSecond: number
   hasData = false
 
@@ -34,7 +30,7 @@ export class SpectrumPipeline {
   private readonly window: Float32Array
   private readonly power: Float32Array
   private readonly average: Float64Array
-  private readonly age: Float32Array
+  private readonly tracker: PeakTracker
   private readonly hopSeconds: number
   private keep = 0
 
@@ -51,9 +47,13 @@ export class SpectrumPipeline {
     this.average = new Float64Array(bins)
     this.level = new Float32Array(bins)
     this.instant = new Float32Array(bins)
-    this.peaks = new Float32Array(bins)
-    this.age = new Float32Array(bins)
+    this.tracker = new PeakTracker(bins)
     this.setSmoothing(options.smoothingSeconds)
+  }
+
+  /** Picos en dBFS, por bin. */
+  get peaks(): Float32Array {
+    return this.tracker.values
   }
 
   setSmoothing(seconds: number): void {
@@ -70,29 +70,21 @@ export class SpectrumPipeline {
   }
 
   resetPeaks(): void {
-    this.peaks.set(this.level)
-    this.age.fill(0)
+    this.tracker.reset(this.level)
   }
 
   private readonly update = (): void => {
-    const { power, average, level, instant, peaks, age, hopSeconds } = this
+    const { power, average, level, instant } = this
     this.analyzer.power(this.window, power)
     // El primer espectro entra directo, sin subir desde el silencio.
     const keep = this.hasData ? this.keep : 0
-    const fall = this.peakFallDbPerSecond * hopSeconds
     for (let k = 0; k < level.length; k++) {
       // Se promedia potencia, no dB: así el ruido no se subestima.
       instant[k] = powerToDb(power[k])
       average[k] = keep * average[k] + (1 - keep) * power[k]
       level[k] = powerToDb(average[k])
-      if (!this.hasData || level[k] >= peaks[k]) {
-        peaks[k] = level[k]
-        age[k] = 0
-      } else {
-        age[k] += hopSeconds
-        if (age[k] > PEAK_HOLD_SECONDS) peaks[k] = Math.max(level[k], peaks[k] - fall)
-      }
     }
+    this.tracker.update(level, this.hopSeconds, this.peakFallDbPerSecond)
     this.hasData = true
     this.spectra++
   }

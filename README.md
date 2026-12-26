@@ -37,6 +37,7 @@ Las marcas se guardan en el navegador. El audio y el espectrograma no: al detene
 
 - Ventana Hann, avance de 1024 muestras y FFT de 4096, 8192 o 16384. A 48 kHz son 11,7, 5,9 o 2,9 Hz por bin.
 - Un seno de amplitud máxima en el centro de un bin marca 0 dBFS. Entre dos bins, la curva puede quedar hasta 1,4 dB por debajo; la lectura de frecuencia dominante corrige esa diferencia.
+- Las bandas de 1/3 de octava usan un filtro Butterworth de orden 6 por banda, con centros en base 10 de 20 Hz a 20 kHz. No dependen del tamaño de FFT y promedian 125 ms como mínimo.
 - El suavizado promedia potencia. Los picos esperan 1,5 s y caen 12 dB/s, o se retienen hasta reiniciarlos.
 - El espectrograma guarda los últimos 60 s de captura, sin suavizado y con resolución de 0,5 dB. Lo más reciente está arriba.
 - El nivel es relativo al máximo digital (dBFS). El micrófono no está calibrado, así que **no sirve como sonómetro**.

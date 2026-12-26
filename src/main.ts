@@ -1,10 +1,11 @@
 import { AudioEngine, BLOCK_SIZE, type EngineState } from './audio/engine'
 import { ERROR_TEXT } from './audio/errors'
+import { BAND_COUNT, BAND_NAMES, ThirdOctaveBands, bandAt, bandCenter } from './dsp/bands'
 import { findDominant } from './dsp/dominant'
 import { SpectrogramHistory } from './dsp/history'
 import { SpectrumPipeline } from './dsp/pipeline'
 import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
-import { formatDb, formatExactHz, formatHz, formatSeconds } from './format'
+import { formatBand, formatDb, formatExactHz, formatHz, formatSeconds } from './format'
 import { MarkList, type Mark } from './marks'
 import { PlotResizer } from './resizer'
 import { loadNumber, saveNumber } from './settings'
@@ -34,6 +35,7 @@ const ui = {
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
   mic: byId<HTMLButtonElement>('mic'),
   pause: byId<HTMLButtonElement>('pause'),
+  spectrumMode: byId<HTMLSelectElement>('spectrum-mode'),
   peakMode: byId<HTMLSelectElement>('peak-mode'),
   peakReset: byId<HTMLButtonElement>('peak-reset'),
   smoothing: byId<HTMLInputElement>('smoothing'),
@@ -60,6 +62,7 @@ let state: EngineState = { kind: 'idle' }
 let pipeline: SpectrumPipeline | null = null
 let paused = false
 let history: SpectrogramHistory | null = null
+let bands: ThirdOctaveBands | null = null
 let historyMap: ColumnMap | null = null
 const historyRow = new Float32Array(HISTORY_COLUMNS)
 
@@ -82,8 +85,14 @@ function draw(now: number): void {
   }
 }
 
+const bandMode = () => ui.spectrumMode.value === 'bands'
+
+function drawSpectrum(): void {
+  view.draw(pipeline, bandMode() ? bands : null, ui.peakMode.value !== 'off', marks.items)
+}
+
 function drawViews(): void {
-  view.draw(pipeline, ui.peakMode.value !== 'off', marks.items)
+  drawSpectrum()
   spectrogram.draw(history, marks.items)
 }
 
@@ -103,11 +112,25 @@ function updateReadouts(): void {
   ui.markDominant.disabled = !found
 
   const hz = view.cursorHz
-  ui.cursorHz.textContent = hz === null ? '—' : formatHz(hz)
+  ui.cursorHz.textContent = hz === null ? '—' : cursorName(hz)
   ui.cursorDb.textContent = cursorDetail()
-  marks.updateLevels((markHz) =>
-    pipeline?.hasData ? levelAt(pipeline.level, markHz, pipeline.sampleRate, pipeline.fftSize) : null,
+  marks.updateLevels(bandMode() ? 'Banda ahora ' : 'Ahora ', (markHz) =>
+    bandMode()
+      ? bandLevel(markHz)
+      : pipeline?.hasData ? levelAt(pipeline.level, markHz, pipeline.sampleRate, pipeline.fftSize) : null,
   )
+}
+
+function bandLevel(hz: number): number | null {
+  const level = bands?.hasData ? bands.level[bandAt(hz)] : -Infinity
+  return level === -Infinity ? null : level
+}
+
+/** El cursor señala una banda entera, no una frecuencia. */
+const cursorOnBand = () => bandMode() && spectrogram.cursorDepth === null
+
+function cursorName(hz: number): string {
+  return cursorOnBand() ? `Banda ${formatBand(BAND_NAMES[bandAt(hz)])}` : formatHz(hz)
 }
 
 /** Nivel bajo el cursor; en el espectrograma, el que había en ese momento. */
@@ -117,6 +140,7 @@ function cursorLevel(): number | null {
     const row = spectrogram.depthToRow(spectrogram.cursorDepth)
     return row === null ? null : spectrogram.levelAt(view.cursorHz, row)
   }
+  if (bandMode()) return bandLevel(view.cursorHz)
   return pipeline?.hasData ? (view.cursorLevel() ?? null) : null
 }
 
@@ -129,7 +153,7 @@ function cursorDetail(): string {
 
 const view = new SpectrumView(ui.canvas, () => {
   // Cambiar el tamaño borra el canvas: se redibuja antes de que se vea vacío.
-  view.draw(pipeline, ui.peakMode.value !== 'off', marks.items)
+  drawSpectrum()
 })
 const spectrogram = new SpectrogramView(ui.spectrogram, () => spectrogram.draw(history, marks.items))
 const marks = new MarkList(ui.marks, () => {
@@ -161,9 +185,12 @@ const engine = new AudioEngine(
     marks.detachRows()
     if (next.kind === 'running') {
       createPipeline(next.sampleRate)
+      bands = new ThirdOctaveBands(next.sampleRate)
+      bands.setSmoothing(Number(ui.smoothing.value) / 1000)
+      bands.peakFallDbPerSecond = peakFall()
       history = new SpectrogramHistory(HISTORY_COLUMNS, HISTORY_SECONDS, BLOCK_SIZE / next.sampleRate)
     } else {
-      pipeline = history = null
+      pipeline = history = bands = null
     }
     renderState()
     refreshNow()
@@ -171,6 +198,7 @@ const engine = new AudioEngine(
   (samples, gap) => {
     if (paused || !pipeline) return
     if (gap) pipeline.discardPending()
+    bands?.push(samples)
     const before = pipeline.spectra
     pipeline.push(samples)
     // Bloque y avance miden lo mismo: sale como mucho un espectro por bloque.
@@ -240,22 +268,30 @@ document.addEventListener('pointerdown', () => engine.resume())
 
 ui.peakMode.addEventListener('change', () => {
   if (pipeline) pipeline.peakFallDbPerSecond = peakFall()
+  if (bands) bands.peakFallDbPerSecond = peakFall()
   ui.peakReset.disabled = ui.peakMode.value === 'off'
   requestDraw()
 })
 ui.peakReset.addEventListener('click', () => {
   pipeline?.resetPeaks()
+  bands?.resetPeaks()
   requestDraw()
 })
 ui.smoothing.addEventListener('input', () => {
   const ms = Number(ui.smoothing.value)
   ui.smoothingValue.textContent = ms === 0 ? 'No' : `${ms} ms`
   pipeline?.setSmoothing(ms / 1000)
+  bands?.setSmoothing(ms / 1000)
 })
 ui.fftSize.addEventListener('change', () => {
   if (pipeline) createPipeline(pipeline.sampleRate)
 })
 
+ui.spectrumMode.selectedIndex = loadNumber('spectrum-mode', 0, 1) ?? 0
+ui.spectrumMode.addEventListener('change', () => {
+  saveNumber('spectrum-mode', ui.spectrumMode.selectedIndex)
+  setCursor(null)
+})
 ui.duration.addEventListener('change', () => {
   spectrogram.setDuration(Number(ui.duration.value))
   requestDraw()
@@ -324,7 +360,7 @@ function setCursor(hz: number | null, depth: number | null = null): void {
   spectrogram.cursorDepth = depth
   drawViews()
   updateReadouts()
-  const text = hz === null ? 'Sin cursor' : [formatHz(hz), cursorDetail()].filter(Boolean).join(', ')
+  const text = hz === null ? 'Sin cursor' : [cursorName(hz), cursorDetail()].filter(Boolean).join(', ')
   for (const canvas of [ui.canvas, ui.spectrogram]) {
     if (hz !== null) canvas.setAttribute('aria-valuenow', hz.toFixed(1))
     canvas.setAttribute('aria-valuetext', text)
@@ -337,7 +373,11 @@ const KEY_OCTAVES: Record<string, number> = {
 
 function onKey(event: KeyboardEvent): void {
   let hz = view.cursorHz
-  if (event.key in KEY_OCTAVES) {
+  if (event.key in KEY_OCTAVES && event.currentTarget === ui.canvas && bandMode()) {
+    // De banda en banda; una octava son tres.
+    const step = Math.sign(KEY_OCTAVES[event.key]) * (event.key.startsWith('Page') ? 3 : 1)
+    hz = hz === null ? 1000 : bandCenter(Math.min(BAND_COUNT - 1, Math.max(0, bandAt(hz) + step)))
+  } else if (event.key in KEY_OCTAVES) {
     hz = hz === null ? 1000 : Math.min(MAX_HZ, Math.max(MIN_HZ, hz * 2 ** KEY_OCTAVES[event.key]))
   } else if (event.key === 'Home') hz = MIN_HZ
   else if (event.key === 'End') hz = MAX_HZ
@@ -389,20 +429,25 @@ function pointHz(canvas: HTMLCanvasElement, x: number): number {
 // --- Marcas ---
 
 function addMarkAtCursor(): void {
-  const hz = view.cursorHz
-  if (hz === null) return
+  if (view.cursorHz === null) return
+  const band = cursorOnBand()
+  const hz = band ? Math.min(MAX_HZ, Math.max(MIN_HZ, bandCenter(bandAt(view.cursorHz)))) : view.cursorHz
   const depth = spectrogram.cursorDepth
   const row = depth === null ? null : spectrogram.depthToRow(depth)
   const time = row === null ? null : (history?.timeOf(row) ?? null)
   const when = time === null ? null : new Date(time).toLocaleTimeString('es')
-  marks.add({ hz, db: cursorLevel(), when, row })
+  marks.add({ hz, db: cursorLevel(), band, when, row })
 }
 
 /** Marca que ya está bajo el puntero: un clic ahí la selecciona en vez de duplicarla. */
 function markNear(canvas: HTMLCanvasElement, x: number, y: number): Mark | undefined {
+  // En bandas, cualquier punto de la barra vale por toda la banda.
+  if (canvas === ui.canvas && bandMode()) {
+    return marks.items.find((mark) => mark.band && bandAt(mark.hz) === bandAt(pointHz(canvas, x)))
+  }
   return marks.items.find((mark) => {
     if (mark.hz < pointHz(canvas, x - CLICK_SLOP) || mark.hz > pointHz(canvas, x + CLICK_SLOP)) return false
-    if (canvas === ui.canvas || mark.when === null) return true
+    if (canvas === ui.canvas || mark.when === null || spectrogram.isBadgeRow(y)) return true
     const markY = mark.row === null ? null : spectrogram.rowToY(mark.row)
     return markY !== null && Math.abs(markY - y) <= CLICK_SLOP
   })
@@ -414,7 +459,7 @@ function renderMarks(): void {
 }
 
 ui.markDominant.addEventListener('click', () => {
-  if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, when: null, row: null })
+  if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, band: false, when: null, row: null })
 })
 ui.marksClear.addEventListener('click', () => {
   if (!confirm(`¿Quitar las ${marks.items.length} marcas?`)) return

@@ -5,6 +5,8 @@ import { drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type Plot
 
 /** Colores de menor a mayor nivel; la luminosidad siempre crece. */
 const STOPS = [[9, 16, 20], [18, 58, 74], [22, 122, 122], [92, 186, 110], [228, 214, 92], [255, 250, 214]]
+/** Centro de las etiquetas de marcas, en píxeles CSS desde el borde de la imagen. */
+const BADGE_Y = 11
 /** Filas de imagen aproximadas para cualquier duración. */
 const IMAGE_ROWS = 480
 
@@ -218,32 +220,34 @@ export class SpectrogramView {
     ctx.fillText(String(this.floorDb).replace('-', '−'), barLeft - 6 * ratio, 11 * ratio)
   }
 
+  /** La etiqueta queda fija arriba; solo el círculo baja con el sonido marcado. */
   private drawMarks(marks: readonly Mark[]): void {
     const { ctx, area, colors } = this
+    const { ratio, top, height } = area
     for (const mark of marks) {
       const x = markX(mark, area)
-      if (mark.when === null) {
-        ctx.strokeStyle = colors.mark
-        ctx.lineWidth = area.ratio
-        ctx.setLineDash([4 * area.ratio, 4 * area.ratio])
-        ctx.beginPath()
-        ctx.moveTo(x, area.top)
-        ctx.lineTo(x, area.top + area.height)
-        ctx.stroke()
-        ctx.setLineDash([])
-        continue
-      }
-      const cssY = mark.row === null ? null : this.rowToY(mark.row)
-      if (cssY === null) continue
-      const y = cssY * area.ratio
       ctx.strokeStyle = colors.mark
-      ctx.lineWidth = 2 * area.ratio
+      ctx.lineWidth = ratio
+      ctx.setLineDash([4 * ratio, 4 * ratio])
       ctx.beginPath()
-      ctx.arc(x, y, 5 * area.ratio, 0, 2 * Math.PI)
+      ctx.moveTo(x, top)
+      ctx.lineTo(x, top + height)
       ctx.stroke()
-      const side = x + 24 * area.ratio > area.left + area.width ? -1 : 1
-      drawBadge(ctx, x + side * 17 * area.ratio, y, area.ratio, mark.id, colors.mark, colors.onMark, colors.font)
+      ctx.setLineDash([])
+      const cssY = mark.row === null ? null : this.rowToY(mark.row)
+      if (cssY !== null) {
+        ctx.lineWidth = 2 * ratio
+        ctx.beginPath()
+        ctx.arc(x, cssY * ratio, 5 * ratio, 0, 2 * Math.PI)
+        ctx.stroke()
+      }
+      drawBadge(ctx, x, top + BADGE_Y * ratio, ratio, mark.id, colors.mark, colors.onMark, colors.font)
     }
+  }
+
+  /** ¿Está esa altura, en píxeles CSS, sobre la fila de etiquetas? */
+  isBadgeRow(cssY: number): boolean {
+    return Math.abs(cssY - this.area.top / this.area.ratio - BADGE_Y) <= 9
   }
 
   private drawCursor(): void {

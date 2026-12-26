@@ -383,7 +383,7 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   const drawn = () => page.locator('#plot').evaluate((c) => {
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
     let count = 0
-    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 125) + Math.abs(d[i + 1] - 180) + Math.abs(d[i + 2] - 255) < 30) count++
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 95) + Math.abs(d[i + 2] - 162) < 30) count++
     return count
   })
   for (const mode of ['fft', 'bands']) {
@@ -481,6 +481,20 @@ scenario('tema oscuro por defecto y elección guardada', { context: { colorSchem
       assert.deepEqual(await theme(), [applied, choice])
     }
     assert.equal(await page.locator('#tone, #tone-hz').count(), 0)
+})
+scenario('referencia en el móvil', { tone: true, context: { viewport: { width: 390, height: 700 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
+  await page.selectOption('#view', 'spectrogram')
+  await startTone(page)
+  await page.locator('#reference-save').tap()
+  await page.locator('#reference-clear').waitFor({ timeout: 10000 })
+  await page.waitForTimeout(1200) // desplazamiento suave
+  const box = await page.locator('#spectrum-box').boundingBox()
+  assert.ok(box && box.y >= 0 && box.y + box.height <= 700, `la gráfica debe quedar a la vista: ${JSON.stringify(box)}`)
+  await page.locator('#plot').tap({ position: { x: 200, y: 150 } })
+  await page.waitForTimeout(200)
+  assert.match(await text(page, 'cursor-db'), /vs\. referencia/)
+  assert.match(await text(page, 'version'), /^Versión del \d/)
+  await shot(page, 'referencia-movil')
 })
 scenario('móvil sin desbordamiento', { tone: true, context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
     await page.tap('#mic')

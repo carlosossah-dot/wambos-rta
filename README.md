@@ -37,7 +37,7 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 ## Referencia
 
-**Guardar referencia** promedia 3 s de la medida actual y la deja dibujada en azul para compararla con las siguientes, en modo detallado y en bandas. En pausa guarda lo que se ve. El cursor muestra la diferencia en dB. Se guarda en el navegador, sin ponderar: la ponderación elegida se aplica a las dos curvas.
+**Guardar referencia** promedia 3 s de la medida actual y la deja dibujada en rosa para compararla con las siguientes, en modo detallado y en bandas. En pausa guarda lo que se ve. El cursor muestra la diferencia en dB. Se guarda en el navegador, sin ponderar: la ponderación elegida se aplica a las dos curvas.
 
 Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de FFT.
 

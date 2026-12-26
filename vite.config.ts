@@ -34,6 +34,8 @@ function offline(): Plugin {
 export default defineConfig({
   // Rutas relativas: el sitio funciona en la raíz o en una subcarpeta.
   base: './',
+  // Se muestra al pie, para saber qué versión tiene cada dispositivo.
+  define: { __BUILD_TIME__: Date.now() },
   plugins: [offline()],
   test: { include: ['src/**/*.test.ts'] },
 })

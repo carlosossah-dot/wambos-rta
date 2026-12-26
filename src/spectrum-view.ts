@@ -174,9 +174,14 @@ export class SpectrumView {
     const { ratio } = this.area
     if (!this.bandMode) {
       this.trace(this.referenceLine, false)
-      ctx.strokeStyle = colors.reference
-      ctx.lineWidth = 1.5 * ratio
+      ctx.lineJoin = 'round'
+      ctx.strokeStyle = colors.outline
+      ctx.lineWidth = 4.5 * ratio
       ctx.stroke()
+      ctx.strokeStyle = colors.reference
+      ctx.lineWidth = 2.5 * ratio
+      ctx.stroke()
+      this.drawReferenceLegend()
       return
     }
     for (let b = 0; b < BAND_COUNT; b++) {
@@ -191,6 +196,23 @@ export class SpectrumView {
       ctx.fillStyle = colors.reference
       ctx.fillRect(x, y, width, 3 * ratio)
     }
+    this.drawReferenceLegend()
+  }
+
+  private drawReferenceLegend(): void {
+    const { ctx, colors } = this
+    const { ratio, left, top, width } = this.area
+    const right = left + width - 8 * ratio
+    const y = top + 13 * ratio
+    ctx.font = `600 ${12 * ratio}px ${colors.font}`
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'middle'
+    const line = right - ctx.measureText('Referencia').width - 6 * ratio
+    ctx.fillStyle = colors.outline
+    ctx.fillRect(line - 24 * ratio, y - 9 * ratio, right - line + 28 * ratio, 18 * ratio)
+    ctx.fillStyle = colors.reference
+    ctx.fillText('Referencia', right, y)
+    ctx.fillRect(line - 18 * ratio, y - 1.5 * ratio, 18 * ratio, 3 * ratio)
   }
 
   private drawBands(bands: ThirdOctaveBands, showPeaks: boolean): void {

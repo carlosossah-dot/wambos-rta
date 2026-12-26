@@ -541,6 +541,20 @@ function finishRecording(): void {
   const done = recorder.finish(pipeline.fftSize, Date.now())
   recorder = null
   setReference(done)
+  revealSpectrum()
+}
+
+/** En el móvil el botón queda lejos de la gráfica: se lleva la vista hasta la referencia. */
+function revealSpectrum(): void {
+  if (ui.view.value === 'spectrogram') {
+    ui.view.value = 'both'
+    ui.view.dispatchEvent(new Event('change'))
+  }
+  const { top, bottom } = ui.spectrumBox.getBoundingClientRect()
+  if (top < 0 || bottom > innerHeight) {
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+    ui.spectrumBox.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
+  }
 }
 
 function cancelRecording(): void {
@@ -672,6 +686,7 @@ ui.theme.addEventListener('change', () => {
 systemDark.addEventListener('change', applyTheme)
 applyTheme()
 
+byId('version').textContent = `Versión del ${new Date(__BUILD_TIME__).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}.`
 setupPwa({
   onOfflineReady: () => (byId('offline-ready').hidden = false),
   onUpdate: (apply) => {

@@ -14,7 +14,8 @@ import { renderSnapshot } from './snapshot'
 import { marksToCsv, saveFile } from './export'
 import { setupPwa } from './pwa'
 import { keepAwake } from './wake-lock'
-import { ReferenceRecorder, curveAt, parseReference, serializeReference, type Reference } from './reference'
+import { ReferenceRecorder, curveAt } from './reference'
+import { MAX_REFERENCES, ReferenceList, referenceName, type SavedReference } from './reference-list'
 import { SpectrogramView } from './spectrogram-view'
 import { SpectrumView } from './spectrum-view'
 
@@ -38,8 +39,7 @@ const ui = {
   marks: byId('marks'),
   marksHelp: byId('marks-help'),
   referenceSave: byId<HTMLButtonElement>('reference-save'),
-  referenceToggle: byId<HTMLButtonElement>('reference-toggle'),
-  referenceClear: byId<HTMLButtonElement>('reference-clear'),
+  references: byId('references'),
   referenceInfo: byId('reference-info'),
   marksExport: byId<HTMLButtonElement>('marks-export'),
   marksClear: byId<HTMLButtonElement>('marks-clear'),
@@ -81,8 +81,6 @@ let weights: Float32Array = new Float32Array(1)
 let history: SpectrogramHistory | null = null
 let bands: ThirdOctaveBands | null = null
 const REFERENCE_SECONDS = 3
-let reference: Reference | null = null
-let referenceVisible = true
 let recorder: ReferenceRecorder | null = null
 let recordedSeconds = 0
 let historyMap: ColumnMap | null = null
@@ -176,8 +174,10 @@ function cursorDetail(): string {
   const level = cursorLevel()
   if (level === null) return ''
   if (spectrogram.cursorDepth === null) {
-    const difference = referenceDifference(view.cursorHz!)
-    return formatDb(level, weighting) + (difference === null ? '' : ` (${formatDifference(difference)} vs. referencia)`)
+    const compared = references.active
+    const difference = compared && referenceDifference(compared, view.cursorHz!)
+    if (compared === null || difference === null) return formatDb(level, weighting)
+    return `${formatDb(level, weighting)} (${formatDifference(difference)} vs. ${referenceName(compared)})`
   }
   return `${formatDb(level, weighting)}, hace ${formatSeconds(spectrogram.secondsAgo(spectrogram.cursorDepth))}`
 }
@@ -187,6 +187,7 @@ const view = new SpectrumView(ui.canvas, () => {
   drawSpectrum()
 })
 const spectrogram = new SpectrogramView(ui.spectrogram, () => spectrogram.draw(history, marks.items))
+const references = new ReferenceList(ui.references, HISTORY_COLUMNS, () => showReferences())
 const marks = new MarkList(ui.marks, () => {
   renderMarks()
   refreshNow()
@@ -482,39 +483,19 @@ function pointHz(canvas: HTMLCanvasElement, x: number): number {
 
 // --- Referencia ---
 
-function storedReference(): Reference | null {
-  try {
-    return parseReference(localStorage.getItem('reference'), HISTORY_COLUMNS)
-  } catch {
-    return null // almacenamiento bloqueado
-  }
-}
-
-function setReference(next: Reference | null): void {
-  reference = next
-  referenceVisible = true
-  try {
-    if (next) localStorage.setItem('reference', serializeReference(next))
-    else localStorage.removeItem('reference')
-  } catch {
-    // Sin almacenamiento, dura hasta recargar.
-  }
-  showReference()
-}
-
-function showReference(): void {
-  view.setReference(referenceVisible ? reference : null)
+function showReferences(): void {
+  view.setReferences(references.visible, references.active)
   renderReference()
   refreshNow()
 }
 
 /**
- * Lo que sube o baja la medida actual respecto a la referencia visible. En la
+ * Lo que sube o baja la medida actual respecto a una referencia. En la
  * curva se comparan las dos en las mismas columnas: con resoluciones distintas,
  * un pico estrecho daría una diferencia falsa.
  */
-function referenceDifference(hz: number): number | null {
-  if (!reference || !referenceVisible || !pipeline?.hasData || !bands || !historyMap) return null
+function referenceDifference(reference: SavedReference, hz: number): number | null {
+  if (!pipeline?.hasData || !bands || !historyMap) return null
   let difference: number
   if (bandMode()) difference = bands.level[bandAt(hz)] - reference.bands[bandAt(hz)]
   else {
@@ -542,7 +523,7 @@ function finishRecording(): void {
   if (!recorder || !pipeline) return
   const done = recorder.finish(pipeline.fftSize, Date.now())
   recorder = null
-  setReference(done)
+  references.add(done)
   revealSpectrum()
 }
 
@@ -566,23 +547,20 @@ function cancelRecording(): void {
 }
 
 function renderReference(): void {
-  ui.saveImage.disabled = state.kind !== 'running' && reference === null
-  ui.referenceSave.disabled = state.kind !== 'running' || recorder !== null
-  ui.referenceSave.textContent = recorder ? 'Promediando 3 s…' : reference ? 'Sustituir referencia' : 'Guardar referencia'
-  ui.referenceToggle.hidden = ui.referenceClear.hidden = reference === null
-  ui.referenceToggle.textContent = referenceVisible ? 'Ocultar' : 'Mostrar'
-  ui.referenceInfo.classList.toggle('visible', reference !== null && referenceVisible)
-  if (!reference) {
-    ui.referenceInfo.textContent = 'Guarda la medida actual para compararla con las siguientes, por ejemplo antes y después de ecualizar.'
-    return
-  }
-  const when = formatDate(reference.time)
+  ui.saveImage.disabled = state.kind !== 'running' && references.items.length === 0
+  ui.referenceSave.disabled = state.kind !== 'running' || recorder !== null || references.full
+  ui.referenceSave.textContent = recorder ? 'Promediando 3 s…' : 'Guardar referencia'
   const size = Number(ui.fftSize.value)
-  const mismatch =
-    size !== reference.fftSize && !bandMode()
-      ? ` Se midió con FFT de ${reference.fftSize}; usa ese tamaño para que las curvas sean comparables.`
-      : ''
-  ui.referenceInfo.textContent = `Medida del ${when}.${mismatch}`
+  const other = references.visible.find((item) => item.fftSize !== size)
+  if (references.items.length === 0) {
+    ui.referenceInfo.textContent = 'Guarda la medida actual para compararla con las siguientes, por ejemplo antes y después de ecualizar.'
+  } else if (other && !bandMode()) {
+    ui.referenceInfo.textContent = `«${referenceName(other)}» se midió con FFT de ${other.fftSize}; usa ese tamaño para que las curvas sean comparables.`
+  } else if (references.full) {
+    ui.referenceInfo.textContent = `Ya hay ${MAX_REFERENCES} referencias, el máximo. Quita alguna para guardar otra.`
+  } else {
+    ui.referenceInfo.textContent = 'La casilla muestra u oculta cada curva. El cursor da la diferencia con la que elijas en «Comparar».'
+  }
 }
 
 ui.referenceSave.addEventListener('click', () => {
@@ -595,16 +573,7 @@ ui.referenceSave.addEventListener('click', () => {
     finishRecording()
   } else renderReference()
 })
-ui.referenceToggle.addEventListener('click', () => {
-  referenceVisible = !referenceVisible
-  showReference()
-})
-ui.referenceClear.addEventListener('click', () => {
-  setReference(null)
-  ui.referenceSave.focus()
-})
-reference = storedReference()
-showReference()
+showReferences()
 
 // --- Imagen ---
 
@@ -622,13 +591,14 @@ async function saveImage(): Promise<void> {
   details.push(
     `${optionText(ui.spectrumMode)} · Ponderación ${weighting} · Suavizado ${ui.smoothingValue.textContent} · FFT ${ui.fftSize.value}`,
   )
-  if (reference && referenceVisible) details.push(`Referencia: ${formatDate(reference.time)}`)
   details.push('Niveles relativos en dBFS, sin calibrar.')
+  // Los nombres pueden ser largos: estas líneas se parten por cualquier espacio.
+  const compared = references.visible.map((item) => `Referencia: ${referenceName(item)} (${formatDate(item.time)})`)
   const blob = await renderSnapshot({
     title: 'Espectro',
     date: time.toLocaleString('es', { dateStyle: 'long', timeStyle: 'medium' }),
     // Con espacios duros, cada dato pasa entero a la línea siguiente.
-    details: details.map((text) => text.replaceAll(' ', '\u00a0').replaceAll('\u00a0·\u00a0', '\u00a0· ')),
+    details: [...details.map((text) => text.replaceAll(' ', '\u00a0').replaceAll('\u00a0·\u00a0', '\u00a0· ')), ...compared],
     plots: [ui.canvas, ui.spectrogram].filter((canvas) => canvas.clientWidth > 0),
     marks: marks.items.map((mark) => ({
       id: mark.id,

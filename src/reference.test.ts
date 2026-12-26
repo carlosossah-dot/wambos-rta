@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BAND_COUNT } from './dsp/bands'
 import { unitToHz } from './dsp/scale'
-import { ReferenceRecorder, curveAt, parseReference, resampleCurve, serializeReference } from './reference'
+import { ReferenceRecorder, curveAt, packReference, resampleCurve, unpackReference } from './reference'
 
 const bands = (db: number) => new Float32Array(BAND_COUNT).fill(db)
 
@@ -19,12 +19,12 @@ describe('referencia', () => {
 
   it('se guarda y se recupera, también sin datos por encima de Nyquist', () => {
     const reference = { curve: new Float32Array([-20.5, -Infinity]), bands: bands(-3), fftSize: 8192, time: 99 }
-    expect(parseReference(serializeReference(reference), 2)).toEqual(reference)
+    expect(unpackReference(JSON.parse(JSON.stringify(packReference(reference))), 2)).toEqual(reference)
   })
 
-  it.each([null, '', '{', '3', '{"fftSize":4096,"time":1,"curve":[1],"bands":[]}', '{"fftSize":4096,"time":1,"curve":["a","b"],"bands":[]}'])(
+  it.each(['null', '3', '{"fftSize":4096,"time":1,"curve":[1],"bands":[]}', '{"fftSize":4096,"time":1,"curve":["a","b"],"bands":[]}'])(
     'ignora datos dañados: %s',
-    (json) => expect(parseReference(json, 2)).toBeNull(),
+    (json) => expect(unpackReference(JSON.parse(json), 2)).toBeNull(),
   )
 
   it('al encoger la curva conserva los picos y al ampliarla interpola', () => {

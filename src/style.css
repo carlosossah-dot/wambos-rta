@@ -11,7 +11,12 @@
   --fill-top: rgb(11 122 105 / 0.42);
   --fill-bottom: rgb(11 122 105 / 0.06);
   --peak: #b4550a;
-  --reference: #c4125f;
+  --ref-0: #c4125f;
+  --ref-1: #1f5fd0;
+  --ref-2: #8a6d00;
+  --ref-3: #c62d1f;
+  --ref-4: #4c7a12;
+  --ref-5: #4a5560;
   --mark: #7a3fb0;
   --on-mark: #ffffff;
   --grid: #d3dcda;
@@ -31,7 +36,12 @@
   --fill-top: rgb(63 211 186 / 0.4);
   --fill-bottom: rgb(63 211 186 / 0.04);
   --peak: #f0a04b;
-  --reference: #ff5fa2;
+  --ref-0: #ff5fa2;
+  --ref-1: #74aaff;
+  --ref-2: #f2e14c;
+  --ref-3: #ff5b4a;
+  --ref-4: #a5e04a;
+  --ref-5: #cfd8df;
   --mark: #cfa4f5;
   --on-mark: #240c3a;
   --grid: #2a3835;
@@ -260,6 +270,7 @@ output {
 }
 
 button {
+  white-space: nowrap;
   cursor: pointer;
   font-weight: 550;
 }
@@ -317,14 +328,43 @@ section {
   color: var(--muted);
 }
 
-#reference-info.visible::before {
-  content: '';
-  display: inline-block;
-  width: 22px;
-  height: 3px;
-  margin-right: 8px;
-  vertical-align: middle;
-  background: var(--reference);
+#references {
+  padding: 0;
+  list-style: none;
+}
+
+#references li {
+  display: grid;
+  grid-template-columns: 24px minmax(120px, 260px) 1fr auto auto;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+#references [type='checkbox'] {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--color);
+}
+
+#references [type='text'] {
+  width: 100%;
+  min-width: 0;
+  border-left: 4px solid var(--color);
+}
+
+.reference-date {
+  color: var(--muted);
+}
+
+.compare {
+  min-width: 122px;
+}
+
+.compare[aria-pressed='true'] {
+  border-color: var(--color);
+  box-shadow: inset 0 0 0 1px var(--color);
 }
 
 #marks {
@@ -404,6 +444,11 @@ section {
     min-width: 0;
   }
 
+  /* El cursor puede llevar la diferencia y el nombre de una referencia. */
+  .readouts > div:last-child {
+    grid-column: 1 / -1;
+  }
+
   #total {
     font-size: 18px;
   }
@@ -422,6 +467,23 @@ section {
 
   #marks li {
     grid-template-columns: 28px 1fr auto;
+  }
+
+  #references li {
+    grid-template-columns: 24px 1fr auto;
+  }
+
+  #references .remove {
+    grid-area: 1 / 3;
+  }
+
+  .reference-date {
+    grid-area: 2 / 2;
+    font-size: 13px;
+  }
+
+  #references .compare {
+    grid-area: 2 / 3;
   }
 
   #marks li > .mark-hz {

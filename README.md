@@ -35,9 +35,11 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 **Exportar** guarda la lista en un CSV. Las marcas se guardan en el navegador. El audio y el espectrograma no: al detener la captura o recargar se conserva la hora de cada marca, pero ya no su punto en la gráfica.
 
-## Referencia
+## Referencias
 
-**Guardar referencia** promedia 3 s de la medida actual y la deja dibujada en rosa para compararla con las siguientes, en modo detallado y en bandas. En pausa guarda lo que se ve. El cursor muestra la diferencia en dB. Se guarda en el navegador, sin ponderar: la ponderación elegida se aplica a las dos curvas.
+**Guardar referencia** promedia 3 s de la medida actual (en pausa guarda lo que se ve) y añade su curva a la lista. Caben hasta 6, cada una con su nombre y su color. La casilla la muestra u oculta, y **Comparar** elige con cuál calcula el cursor la diferencia en dB.
+
+Se guardan en el navegador sin ponderar: la ponderación elegida se aplica a todas las curvas.
 
 Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de FFT.
 

@@ -4,7 +4,8 @@ import { weightingDb, type Weighting } from './dsp/weighting'
 import type { SpectrumPipeline } from './dsp/pipeline'
 import type { Mark } from './marks'
 import { dbUnit } from './format'
-import { resampleCurve, type Reference } from './reference'
+import { resampleCurve } from './reference'
+import { MAX_REFERENCES, referenceName, type SavedReference } from './reference-list'
 import { X_LABELS, drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
 
 /** Dibuja en píxeles físicos. La rejilla se guarda aparte y solo se rehace al cambiar tamaño o tema. */
@@ -12,9 +13,9 @@ export class SpectrumView {
   cursorHz: number | null = null
   /** Barras de 1/3 de octava en vez de curva; vale también sin captura. */
   bandMode = false
-  private reference: Reference | null = null
-  /** Referencia ya ponderada, por columna de píxeles. */
-  private referenceLine = new Float32Array(1)
+  /** Referencias visibles con su curva ya ponderada, por columna. La de comparación va al final, encima. */
+  private references: { item: SavedReference; line: Float32Array; active: boolean }[] = []
+  private referenceColors: string[] = []
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly grid = document.createElement('canvas')
@@ -26,7 +27,7 @@ export class SpectrumView {
   /** Corrección en dB por columna de píxeles y por banda. */
   private columnWeights = new Float32Array(1)
   private readonly bandWeights = new Float32Array(BAND_COUNT)
-  private colors = { trace: '', peak: '', cursor: '', reference: '', outline: '', mark: '', onMark: '', font: '' }
+  private colors = { trace: '', peak: '', cursor: '', outline: '', mark: '', onMark: '', font: '' }
   private fill: CanvasGradient | string = ''
 
   constructor(canvas: HTMLCanvasElement, onResize: () => void) {
@@ -45,15 +46,17 @@ export class SpectrumView {
     this.refreshTheme() // la unidad del eje cambia
   }
 
-  setReference(reference: Reference | null): void {
-    this.reference = reference
-    this.updateReferenceLine()
+  setReferences(visible: readonly SavedReference[], active: SavedReference | null): void {
+    this.references = visible
+      .map((item) => ({ item, line: new Float32Array(0), active: item === active }))
+      .sort((a, b) => Number(a.active) - Number(b.active))
+    this.updateReferenceLines()
   }
 
-  private updateReferenceLine(): void {
-    const { reference, columnWeights } = this
-    if (!reference) return
-    this.referenceLine = resampleCurve(reference.curve, this.area.width).map((db, x) => db + columnWeights[x])
+  private updateReferenceLines(): void {
+    for (const reference of this.references) {
+      reference.line = resampleCurve(reference.item.curve, this.area.width).map((db, x) => db + this.columnWeights[x])
+    }
   }
 
   private updateColumnWeights(): void {
@@ -61,7 +64,7 @@ export class SpectrumView {
     this.columnWeights = Float32Array.from({ length: width }, (_, x) =>
       weightingDb(this.weighting, unitToHz((x + 0.5) / width)),
     )
-    this.updateReferenceLine()
+    this.updateReferenceLines()
   }
 
   private reduce(map: ColumnMap, db: Float32Array, out: Float32Array): void {
@@ -114,7 +117,7 @@ export class SpectrumView {
     } else {
       this.map = null
     }
-    if (this.reference) this.drawReference(this.reference)
+    this.drawReferences()
     this.drawMarks(marks)
     if (!bands) this.drawCursor()
   }
@@ -123,7 +126,8 @@ export class SpectrumView {
   refreshTheme(): void {
     const style = getComputedStyle(this.canvas)
     const color = (name: string) => style.getPropertyValue(name).trim()
-    this.colors = { trace: color('--trace'), peak: color('--peak'), cursor: color('--text'), reference: color('--reference'), outline: color('--surface'), mark: color('--mark'), onMark: color('--on-mark'), font: style.fontFamily }
+    this.colors = { trace: color('--trace'), peak: color('--peak'), cursor: color('--text'), outline: color('--surface'), mark: color('--mark'), onMark: color('--on-mark'), font: style.fontFamily }
+    this.referenceColors = Array.from({ length: MAX_REFERENCES }, (_, slot) => color(`--ref-${slot}`))
     const gradient = this.ctx.createLinearGradient(0, this.area.top, 0, this.area.top + this.area.height)
     gradient.addColorStop(0, color('--fill-top'))
     gradient.addColorStop(1, color('--fill-bottom'))
@@ -169,50 +173,69 @@ export class SpectrumView {
     return Math.round(this.area.left + Math.min(1, Math.max(0, hzToUnit(hz))) * this.area.width)
   }
 
-  private drawReference(reference: Reference): void {
+  private drawReferences(): void {
     const { ctx, colors } = this
     const { ratio } = this.area
-    if (!this.bandMode) {
-      this.trace(this.referenceLine, false)
-      ctx.lineJoin = 'round'
-      ctx.strokeStyle = colors.outline
-      ctx.lineWidth = 4.5 * ratio
-      ctx.stroke()
-      ctx.strokeStyle = colors.reference
-      ctx.lineWidth = 2.5 * ratio
-      ctx.stroke()
-      this.drawReferenceLegend()
-      return
+    for (const { item, line, active } of this.references) {
+      const color = this.referenceColors[item.slot]
+      const thickness = (active ? 3 : 1.75) * ratio
+      if (!this.bandMode) {
+        this.trace(line, false)
+        ctx.lineJoin = 'round'
+        ctx.strokeStyle = colors.outline
+        ctx.lineWidth = thickness + 2 * ratio
+        ctx.stroke()
+        ctx.strokeStyle = color
+        ctx.lineWidth = thickness
+        ctx.stroke()
+        continue
+      }
+      for (let b = 0; b < BAND_COUNT; b++) {
+        const level = item.bands[b] + this.bandWeights[b]
+        if (level <= MIN_DB) continue
+        const x = this.bandEdge(bandLow(b))
+        const y = this.y(level) - thickness / 2
+        const width = this.bandEdge(bandHigh(b)) - x
+        // El borde la separa de barras y picos de luminosidad parecida.
+        ctx.fillStyle = colors.outline
+        ctx.fillRect(x, y - ratio, width, thickness + 2 * ratio)
+        ctx.fillStyle = color
+        ctx.fillRect(x, y, width, thickness)
+      }
     }
-    for (let b = 0; b < BAND_COUNT; b++) {
-      const level = reference.bands[b] + this.bandWeights[b]
-      if (level <= MIN_DB) continue
-      const x = this.bandEdge(bandLow(b))
-      const y = this.y(level) - 1.5 * ratio
-      const width = this.bandEdge(bandHigh(b)) - x
-      // El borde la separa de barras y picos de luminosidad parecida.
-      ctx.fillStyle = colors.outline
-      ctx.fillRect(x, y - ratio, width, 5 * ratio)
-      ctx.fillStyle = colors.reference
-      ctx.fillRect(x, y, width, 3 * ratio)
-    }
-    this.drawReferenceLegend()
+    if (this.references.length > 0) this.drawReferenceLegend()
   }
 
+  /** Nombres arriba a la derecha; primero, en negrita, la que se compara. */
   private drawReferenceLegend(): void {
     const { ctx, colors } = this
     const { ratio, left, top, width } = this.area
     const right = left + width - 8 * ratio
-    const y = top + 13 * ratio
-    ctx.font = `600 ${12 * ratio}px ${colors.font}`
+    const rowHeight = 16 * ratio
     ctx.textAlign = 'right'
     ctx.textBaseline = 'middle'
-    const line = right - ctx.measureText('Referencia').width - 6 * ratio
+    const rows = this.references.toReversed().map(({ item, active }) => {
+      ctx.font = `${active ? 700 : 400} ${12 * ratio}px ${colors.font}`
+      let text = referenceName(item)
+      if (ctx.measureText(text).width > width * 0.4) {
+        while (text && ctx.measureText(`${text}…`).width > width * 0.4) text = text.slice(0, -1)
+        text = `${text.trimEnd()}…`
+      }
+      return { text, active, font: ctx.font, width: ctx.measureText(text).width, color: this.referenceColors[item.slot] }
+    })
+    const widest = Math.max(...rows.map((row) => row.width))
+    ctx.globalAlpha = 0.85
     ctx.fillStyle = colors.outline
-    ctx.fillRect(line - 24 * ratio, y - 9 * ratio, right - line + 28 * ratio, 18 * ratio)
-    ctx.fillStyle = colors.reference
-    ctx.fillText('Referencia', right, y)
-    ctx.fillRect(line - 18 * ratio, y - 1.5 * ratio, 18 * ratio, 3 * ratio)
+    ctx.fillRect(right - widest - 30 * ratio, top + 4 * ratio, widest + 34 * ratio, rows.length * rowHeight + 2 * ratio)
+    ctx.globalAlpha = 1
+    rows.forEach((row, i) => {
+      const y = top + 5 * ratio + (i + 0.5) * rowHeight
+      ctx.font = row.font
+      ctx.fillStyle = row.color
+      ctx.fillText(row.text, right, y)
+      const thickness = (row.active ? 3 : 1.75) * ratio
+      ctx.fillRect(right - widest - 24 * ratio, y - thickness / 2, 18 * ratio, thickness)
+    })
   }
 
   private drawBands(bands: ThirdOctaveBands, showPeaks: boolean): void {

@@ -369,23 +369,23 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   await page.waitForTimeout(800)
   await page.click('#reference-save')
   assert.match(await text(page, 'reference-save'), /Promediando/)
-  await page.locator('#reference-clear').waitFor({ timeout: 10000 })
+  await page.locator('#references li').waitFor({ timeout: 10000 })
   await page.evaluate(() => window.setGain(0.25)) // la mitad: −6,02 dB
   await page.waitForTimeout(1500)
   const box = await page.locator('#plot').boundingBox()
   const x = box.x + 42 + (Math.log(50) / Math.log(1000)) * (box.width - 56)
-  const difference = async () => {
+  const difference = async (name = 'Referencia 1') => {
     await page.mouse.move(5, 5)
     await page.mouse.move(x, box.y + 100)
-    return number((await text(page, 'cursor-db')).match(/\((.*) vs\. referencia\)/)?.[1] ?? '')
+    return number((await text(page, 'cursor-db')).match(new RegExp(`\\((.*) vs\\. ${name}\\)`))?.[1] ?? '')
   }
   // Píxeles del color de la referencia, para saber si está dibujada.
-  const drawn = () => page.locator('#plot').evaluate((c) => {
+  const drawn = (...rgb) => page.locator('#plot').evaluate((c, [r = 255, g = 95, b = 162]) => {
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
     let count = 0
-    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 95) + Math.abs(d[i + 2] - 162) < 30) count++
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 30) count++
     return count
-  })
+  }, rgb)
   for (const mode of ['fft', 'bands']) {
     await page.selectOption('#spectrum-mode', mode)
     for (const w of ['Z', 'A']) {
@@ -396,28 +396,62 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
     assert.ok(await drawn() > 100, `falta la referencia en ${mode}`)
     await shotFull(page, `referencia-${mode}`)
   }
-  await page.click('#reference-toggle')
+  await page.locator('#references [type=checkbox]').uncheck()
   await page.waitForTimeout(100)
   assert.equal(await drawn(), 0, 'debe ocultarse')
-  assert.doesNotMatch(await text(page, 'cursor-db'), /referencia/)
-  // Se conserva al recargar y se ve sin capturar.
-  await page.reload()
-  await page.waitForTimeout(200)
-  assert.ok(await drawn() > 100, 'debe conservarse al recargar')
+  assert.doesNotMatch(await text(page, 'cursor-db'), /vs\./)
+  await page.locator('#references [type=checkbox]').check()
+  await page.fill('#references [type=text]', 'Sin ecualizar')
+
+  // Segunda referencia, en pausa: se guarda al momento, con otro color, y pasa a ser la comparada.
   await page.selectOption('#spectrum-mode', 'fft')
-  await page.selectOption('#fft-size', '16384')
-  assert.match(await text(page, 'reference-info'), /Se midió con FFT de 4096/)
-  // En pausa se guarda al momento lo que se ve.
-  await startTone(page)
+  await page.selectOption('#weighting', 'Z')
   await page.click('#pause')
   await page.click('#reference-save')
-  assert.doesNotMatch(await text(page, 'reference-info'), /Se midió/)
-  assert.ok(Math.abs(await difference()) < 0.3)
-  await page.click('#reference-clear')
+  assert.equal(await page.locator('#references li').count(), 2)
+  assert.ok(Math.abs(await difference('Referencia 2')) < 0.3)
+  assert.ok(await drawn() > 100 && await drawn(116, 170, 255) > 100, 'deben verse las dos')
+  await shotFull(page, 'referencias')
+  await page.locator('#references .compare').first().click()
+  assert.ok(Math.abs(await difference('Sin ecualizar') + 6.02) < 0.2)
+  // Ocultar la comparada pasa a la otra.
+  await page.locator('#references [type=checkbox]').first().uncheck()
+  assert.ok(Math.abs(await difference('Referencia 2')) < 0.3)
+  await page.locator('#references .compare').first().click() // vuelve a mostrarla
+
+  // Todo se conserva al recargar y se ve sin capturar.
+  await page.reload()
+  await page.waitForTimeout(200)
+  assert.ok(await drawn() > 100 && await drawn(116, 170, 255) > 100, 'deben conservarse al recargar')
+  assert.equal(await page.locator('#references [type=text]').first().inputValue(), 'Sin ecualizar')
+  assert.equal(await page.locator('#references .compare').first().getAttribute('aria-pressed'), 'true')
+  await page.selectOption('#fft-size', '16384')
+  assert.match(await text(page, 'reference-info'), /«Sin ecualizar» se midió con FFT de 4096/)
+
+  // Hasta seis.
+  await startTone(page)
+  await page.click('#pause')
+  for (let i = 3; i <= 6; i++) await page.click('#reference-save')
+  assert.ok(await page.locator('#reference-save').isDisabled(), 'máximo de seis')
+  await shotFull(page, 'referencias-seis')
+  page.on('dialog', (d) => d.accept())
+  await page.locator('#references .remove').first().click()
+  assert.equal(await page.locator('#references li').count(), 5)
+  assert.ok(await page.locator('#reference-save').isEnabled())
   await page.waitForTimeout(100)
   assert.equal(await drawn(), 0)
+
+  // La referencia única de la versión anterior pasa a la lista.
+  await page.evaluate(() => {
+    const { items: [{ curve, bands, fftSize, time }] } = JSON.parse(localStorage.getItem('references'))
+    localStorage.removeItem('references')
+    localStorage.setItem('reference', JSON.stringify({ curve, bands, fftSize, time }))
+  })
   await page.reload()
-  assert.ok(await page.locator('#reference-clear').isHidden())
+  assert.equal(await page.locator('#references li').count(), 1)
+  assert.equal(await page.evaluate(() => localStorage.getItem('reference')), null)
+  await page.reload()
+  assert.equal(await page.locator('#references li').count(), 1)
 })
 scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const height = (id) => page.locator(id).evaluate((e) => e.offsetHeight)
@@ -542,15 +576,20 @@ scenario('referencia en el móvil', { tone: true, context: { viewport: { width: 
   await page.selectOption('#view', 'spectrogram')
   await startTone(page)
   await page.locator('#reference-save').tap()
-  await page.locator('#reference-clear').waitFor({ timeout: 10000 })
+  await page.locator('#references li').waitFor({ timeout: 10000 })
   await page.waitForTimeout(1200) // desplazamiento suave
   const box = await page.locator('#spectrum-box').boundingBox()
   assert.ok(box && box.y >= 0 && box.y + box.height <= 700, `la gráfica debe quedar a la vista: ${JSON.stringify(box)}`)
   await page.locator('#plot').tap({ position: { x: 200, y: 150 } })
   await page.waitForTimeout(200)
-  assert.match(await text(page, 'cursor-db'), /vs\. referencia/)
+  assert.match(await text(page, 'cursor-db'), /vs\. Referencia 1/)
   assert.match(await text(page, 'version'), /^Versión del \d/)
   await shot(page, 'referencia-movil')
+  await shotFull(page, 'referencia-movil-entera')
+  const cut = await page.evaluate(() => [...document.querySelectorAll('button')]
+    .filter((b) => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth).map((b) => b.textContent))
+  assert.deepEqual(cut, [], 'botones con el texto cortado')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'desborda a lo ancho')
 })
 scenario('móvil sin desbordamiento', { tone: true, context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
     await page.tap('#mic')

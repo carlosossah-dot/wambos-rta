@@ -54,26 +54,22 @@ export function resampleCurve(curve: Float32Array, width: number): Float32Array 
   })
 }
 
-export function serializeReference(reference: Reference): string {
-  // JSON no admite −Infinity (sin datos por encima de Nyquist): se guarda null.
+/** Versión apta para JSON, que no admite −Infinity (sin datos por encima de Nyquist): se guarda null. */
+export function packReference(reference: Reference): Record<keyof Reference, unknown> {
   const pack = (values: Float32Array) => Array.from(values, (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null))
-  return JSON.stringify({ ...reference, curve: pack(reference.curve), bands: pack(reference.bands) })
+  return { ...reference, curve: pack(reference.curve), bands: pack(reference.bands) }
 }
 
-/** Devuelve null si falta o si los datos no tienen la forma esperada. */
-export function parseReference(json: string | null, columns: number): Reference | null {
-  let data: Record<string, unknown> | null
-  try {
-    data = JSON.parse(json ?? 'null')
-  } catch {
-    return null
-  }
-  if (!data || typeof data.fftSize !== 'number' || typeof data.time !== 'number') return null
+/** Devuelve null si los datos no tienen la forma esperada. */
+export function unpackReference(data: unknown, columns: number): Reference | null {
+  if (typeof data !== 'object' || data === null) return null
+  const { curve, bands, fftSize, time } = data as Record<string, unknown>
+  if (typeof fftSize !== 'number' || typeof time !== 'number') return null
   const unpack = (values: unknown, length: number) =>
     Array.isArray(values) && values.length === length && values.every((v) => v === null || typeof v === 'number')
       ? Float32Array.from(values, (v) => v ?? -Infinity)
       : null
-  const curve = unpack(data.curve, columns)
-  const bands = unpack(data.bands, BAND_COUNT)
-  return curve && bands ? { curve, bands, fftSize: data.fftSize, time: data.time } : null
+  const levels = unpack(curve, columns)
+  const bandLevels = unpack(bands, BAND_COUNT)
+  return levels && bandLevels ? { curve: levels, bands: bandLevels, fftSize, time } : null
 }

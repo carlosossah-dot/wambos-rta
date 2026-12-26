@@ -902,7 +902,8 @@ scenario('ventana de configuración', { tone: true, panel: false, context: { vie
   await page.focus('#smoothing')
   await page.keyboard.press('Escape')
   assert.ok(await dialog.isHidden())
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  // El evento «close» llega un instante después de ocultarse.
+  await page.locator('#settings-toggle[aria-expanded=false]').waitFor({ timeout: 2000 })
   assert.equal(await focused(page), 'settings-toggle', 'el foco vuelve al botón')
   await toggle.click()
   await page.click('#settings-close')

@@ -77,6 +77,27 @@ main {
   padding-top: 12px;
 }
 
+#update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-top: 16px;
+  color: var(--muted);
+}
+
 .readouts {
   display: flex;
   flex-wrap: wrap;
@@ -346,7 +367,8 @@ section {
   clip-path: inset(50%);
 }
 
-[hidden] {
+[hidden],
+#update[hidden] {
   display: none;
 }
 

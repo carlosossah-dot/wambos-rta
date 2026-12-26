@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Espectro" />
+    <meta name="theme-color" content="#0d1413" />
     <meta name="description" content="Analizador de espectro de audio en tiempo real para el navegador." />
     <title>Espectro: analizador de audio en tiempo real</title>
     <script>
@@ -26,6 +30,11 @@
         </select>
       </label>
     </header>
+
+    <div id="update" role="status" hidden>
+      <span>Hay una versión nueva. Al actualizar se detiene la captura; las marcas se conservan.</span>
+      <button id="update-apply" type="button">Actualizar</button>
+    </div>
 
     <main>
       <dl class="readouts">
@@ -131,12 +140,18 @@
         <div class="marks-head">
           <h2 id="marks-title">Marcas</h2>
           <button id="mark-dominant" type="button" disabled>Marcar frecuencia dominante</button>
+          <button id="marks-export" type="button" hidden>Exportar</button>
           <button id="marks-clear" type="button" hidden>Quitar todas</button>
         </div>
         <p id="marks-help">Haz clic en el espectro para marcar una frecuencia, o en el espectrograma para marcar también el momento.</p>
         <ol id="marks"></ol>
       </section>
     </main>
+    <footer>
+      <button id="install" type="button" hidden>Instalar app</button>
+      <p id="install-ios" hidden>Para instalarla, toca Compartir y después «Añadir a pantalla de inicio».</p>
+      <p id="offline-ready" hidden>Lista para usarse sin conexión.</p>
+    </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

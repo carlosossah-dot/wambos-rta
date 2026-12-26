@@ -2,6 +2,9 @@
 // Con SITE=<dirección> revisa un sitio ya publicado en vez de dist/.
 // Con SHOTS=<carpeta> guarda capturas de pantalla.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { extname } from 'node:path'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
@@ -40,6 +43,28 @@ async function startTone(page) {
 
 const scenarios = []
 const scenario = (...args) => scenarios.push(args)
+
+/** Servidor propio de dist/, que se puede apagar o hacer que publique otra versión. */
+async function serveDist() {
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
+  const state = { suffix: '' }
+  const http = createServer(async (request, response) => {
+    const path = new URL(request.url, 'http://x').pathname.replace(/\/$/, '/index.html')
+    try {
+      const body = await readFile(new URL(`../dist${path}`, import.meta.url))
+      response.setHeader('content-type', types[extname(path)] ?? 'application/octet-stream')
+      response.end(path === '/sw.js' ? body.toString().replace(/(VERSION = '\w+)/, `$1${state.suffix}`) : body)
+    } catch {
+      response.writeHead(404).end()
+    }
+  })
+  await new Promise((done) => http.listen(0, 'localhost', done))
+  return {
+    url: `http://localhost:${http.address().port}/`,
+    publish: () => (state.suffix += 'x'),
+    stop: () => new Promise((done) => { http.close(done); http.closeAllConnections() }),
+  }
+}
 
 async function run(name, { args = [], context = {}, tone = false }, body) {
   const browser = await chromium.launch({ channel: process.env.CHANNEL ?? 'msedge', args })
@@ -279,6 +304,60 @@ scenario('ponderaciones A, C y Z', { tone: true, context: { viewport: { width: 1
   await page.reload()
   assert.equal(await page.inputValue('#weighting'), 'C')
   assert.match(await page.locator('#marks li').innerText(), /Al marcar: −25,\d dBFS\(A\)/)
+})
+scenario('instalable, sin conexión y con pantalla encendida', { tone: true }, async (page) => {
+  // En local se apaga el servidor de verdad; en un sitio publicado se corta la red.
+  const own = process.env.SITE ? null : await serveDist()
+  await page.addInitScript(() => {
+    window.locks = 0
+    Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => {
+      window.locks++
+      return { released: false, release: async () => { window.locks-- } }
+    } } })
+  })
+  await page.goto(own?.url ?? url)
+  await page.locator('#offline-ready').waitFor({ timeout: 15000 })
+  assert.ok(await page.locator('#update').isHidden(), 'la primera instalación no es una actualización')
+  const cdp = await page.context().newCDPSession(page)
+  const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors')
+  assert.deepEqual(installabilityErrors.map((e) => e.errorId).filter((id) => id !== 'in-incognito'), [])
+  if (own) await own.stop()
+  else await page.context().setOffline(true)
+  await page.reload()
+  await startTone(page)
+  assert.ok(Math.abs(number(await text(page, 'dominant-hz')) - 1000) < 1)
+  const locks = () => page.evaluate(() => window.locks)
+  assert.equal(await locks(), 1, 'pantalla encendida al medir')
+  await page.click('#pause')
+  assert.equal(await locks(), 0, 'la pausa libera la pantalla')
+  await page.click('#pause')
+  await page.waitForTimeout(50)
+  await page.click('#mic')
+  await page.waitForTimeout(50)
+  assert.equal(await locks(), 0, 'al detener se libera la pantalla')
+})
+if (!process.env.SITE) scenario('actualización y exportación', { tone: true }, async (page) => {
+  const own = await serveDist()
+  await page.goto(own.url)
+  await page.locator('#offline-ready').waitFor({ timeout: 15000 })
+  await startTone(page)
+  await page.click('#mark-dominant')
+  await page.fill('#marks input', 'Prueba')
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#marks-export')])
+  assert.match(download.suggestedFilename(), /^marcas-\d{4}-\d\d-\d\d\.csv$/)
+  assert.match(await readFile(await download.path(), 'utf8'), /1;"Prueba";(1000|999),\d;-(6|5),\d;dBFS;Frecuencia;/)
+
+  own.publish()
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.locator('#update').waitFor({ timeout: 10000 })
+  assert.match(await text(page, 'status'), /Micrófono a/, 'el aviso no debe interrumpir la medida')
+  await Promise.all([page.waitForEvent('load'), page.click('#update-apply')])
+  await page.locator('#offline-ready').waitFor()
+  assert.ok(await page.locator('#update').isHidden())
+  const caches = await page.evaluate(() => window.caches.keys())
+  assert.ok(caches.length === 1 && caches[0].endsWith('x'), `cachés: ${caches}`)
+  assert.equal(await page.inputValue('#marks input'), 'Prueba')
+  await own.stop()
 })
 scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const height = (id) => page.locator(id).evaluate((e) => e.offsetHeight)

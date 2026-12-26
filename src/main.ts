@@ -10,6 +10,9 @@ import { formatBand, formatDb, formatExactHz, formatHz, formatSeconds } from './
 import { MarkList, type Mark } from './marks'
 import { PlotResizer } from './resizer'
 import { loadNumber, saveNumber } from './settings'
+import { marksToCsv, saveCsv } from './export'
+import { setupPwa } from './pwa'
+import { keepAwake } from './wake-lock'
 import { SpectrogramView } from './spectrogram-view'
 import { SpectrumView } from './spectrum-view'
 
@@ -32,6 +35,7 @@ const ui = {
   autoColor: byId<HTMLButtonElement>('auto-color'),
   marks: byId('marks'),
   marksHelp: byId('marks-help'),
+  marksExport: byId<HTMLButtonElement>('marks-export'),
   marksClear: byId<HTMLButtonElement>('marks-clear'),
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
   mic: byId<HTMLButtonElement>('mic'),
@@ -245,6 +249,7 @@ function isActive(): boolean {
 }
 
 function renderState(): void {
+  keepAwake(state.kind === 'running' && !paused)
   ui.status.textContent = statusText()
   ui.mic.textContent = isActive() ? 'Detener micrófono' : 'Iniciar micrófono'
   ui.pause.disabled = state.kind !== 'running'
@@ -480,11 +485,16 @@ function markNear(canvas: HTMLCanvasElement, x: number, y: number): Mark | undef
 
 function renderMarks(): void {
   ui.marksClear.hidden = marks.items.length < 2
+  ui.marksExport.hidden = marks.items.length === 0
   ui.marksHelp.hidden = marks.items.length > 0
 }
 
 ui.markDominant.addEventListener('click', () => {
   if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, band: false, weighting, when: null, row: null })
+})
+ui.marksExport.addEventListener('click', () => {
+  // Fecha local en formato AAAA-MM-DD.
+  void saveCsv(marksToCsv(marks.items), `marcas-${new Date().toLocaleDateString('sv')}.csv`)
 })
 ui.marksClear.addEventListener('click', () => {
   if (!confirm(`¿Quitar las ${marks.items.length} marcas?`)) return
@@ -499,6 +509,10 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)')
 function applyTheme(): void {
   const choice = ui.theme.value
   document.documentElement.dataset.theme = choice === 'auto' ? (systemDark.matches ? 'dark' : 'light') : choice
+  // En la app instalada, la barra del sistema toma este color.
+  document
+    .querySelector('meta[name="theme-color"]')!
+    .setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())
   view.refreshTheme()
   spectrogram.refreshTheme()
   requestDraw()
@@ -524,5 +538,18 @@ ui.theme.addEventListener('change', () => {
 })
 systemDark.addEventListener('change', applyTheme)
 applyTheme()
+
+setupPwa({
+  onOfflineReady: () => (byId('offline-ready').hidden = false),
+  onUpdate: (apply) => {
+    byId('update').hidden = false
+    byId('update-apply').onclick = apply
+  },
+  onInstallable: (install) => {
+    byId(install ? 'install' : 'install-ios').hidden = false
+    if (install) byId('install').onclick = () => void install()
+  },
+  onInstalled: () => (byId('install').hidden = true),
+})
 renderMarks()
 renderState()

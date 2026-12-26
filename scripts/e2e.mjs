@@ -14,13 +14,29 @@ const text = (page, id) => page.locator(`#${id}`).innerText()
 const shotFull = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }) : null)
 const shot = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png` }) : null)
 
-async function scenario(name, { args = [], context = {} }, body) {
+/** Sustituye el micrófono por un tono puro de amplitud 0,5 (−6,02 dBFS). */
+function installTone() {
+  let oscillator
+  navigator.mediaDevices.getUserMedia = async () => {
+    const context = new AudioContext()
+    const output = context.createMediaStreamDestination()
+    oscillator = new OscillatorNode(context, { frequency: 1000 })
+    oscillator.connect(new GainNode(context, { gain: 0.5 })).connect(output)
+    oscillator.start()
+    return output.stream
+  }
+  window.setTone = (hz) => oscillator.frequency.setValueAtTime(hz, 0)
+}
+const setTone = (page, hz) => page.evaluate((hz) => window.setTone(hz), hz)
+
+async function scenario(name, { args = [], context = {}, tone = false }, body) {
   const browser = await chromium.launch({ channel: process.env.CHANNEL ?? 'msedge', args })
   try {
     const page = await (await browser.newContext(context)).newPage()
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    if (tone) await page.addInitScript(installTone)
     await page.goto(url)
     await body(page)
     assert.deepEqual(errors, [], 'errores en la consola')
@@ -34,13 +50,13 @@ async function scenario(name, { args = [], context = {} }, body) {
 }
 
 await Promise.all([
-  scenario('tono: frecuencia, nivel, pausa, picos y FFT', { context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
+  scenario('tono: frecuencia, nivel, pausa, picos y FFT', { tone: true, context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
     await shot(page, 'inicio')
     const height = await page.locator('#plot').evaluate((c) => c.clientHeight)
-    await page.click('#tone')
+    await page.click('#mic')
     assert.equal(await page.locator('#plot').evaluate((c) => c.clientHeight), height, 'la gráfica cambia de alto al iniciar')
     for (const hz of [1000, 100, 9870]) {
-      await page.fill('#tone-hz', String(hz))
+      await setTone(page, hz)
       await page.waitForTimeout(1500)
       assert.ok(Math.abs(number(await text(page, 'dominant-hz')) - hz) < 1, `${hz}: ${await text(page, 'dominant-hz')}`)
       assert.ok(Math.abs(number(await text(page, 'dominant-db')) + 6.02) < 0.15, await text(page, 'dominant-db'))
@@ -54,14 +70,14 @@ await Promise.all([
     await page.click('#pause')
     await page.waitForTimeout(100)
     const frozen = await page.locator('#plot').evaluate((c) => c.toDataURL())
-    await page.fill('#tone-hz', '300')
+    await setTone(page, 300)
     await page.waitForTimeout(500)
     assert.equal(await page.locator('#plot').evaluate((c) => c.toDataURL()), frozen, 'la pausa no congela')
     await page.click('#pause')
     await page.selectOption('#fft-size', '16384')
     await page.waitForTimeout(1500)
     assert.ok(Math.abs(number(await text(page, 'dominant-hz')) - 300) < 0.5)
-    await page.click('#tone')
+    await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent === '—', null, { timeout: 2000 })
   }),
   scenario('micrófono simulado', { args: FAKE_MIC, context: { permissions: ['microphone'], colorScheme: 'dark', viewport: { width: 1280, height: 760 } } }, async (page) => {
@@ -78,7 +94,8 @@ await Promise.all([
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#message').textContent.includes('no tiene permiso'))
     await shot(page, 'denegado')
-    await page.click('#tone')
+    await page.evaluate(installTone)
+    await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent.includes('Hz'))
   }),
   scenario('micrófono desconectado y sin micrófono', { args: FAKE_MIC, context: { permissions: ['microphone'] } }, async (page) => {
@@ -97,7 +114,7 @@ await Promise.all([
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#message').textContent.includes('ningún micrófono'))
   }),
-  scenario('espectrograma y marcas', { context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+  scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const box = async (id) => page.locator(id).boundingBox()
     // Posición de una frecuencia y brillo del espectrograma en ese punto.
     const xOf = (hz, width) => 42 + (Math.log(hz / 20) / Math.log(1000)) * (width - 56)
@@ -110,9 +127,9 @@ await Promise.all([
     }, [xOf(hz, gram.width), y])
     let gram = await box('#spectrogram')
     await page.selectOption('#duration', '10')
-    await page.click('#tone')
+    await page.click('#mic')
     await page.waitForTimeout(2500)
-    await page.fill('#tone-hz', '5000')
+    await setTone(page, 5000)
     await page.waitForTimeout(2000)
     await page.click('#pause')
     gram = await box('#spectrogram')
@@ -219,8 +236,18 @@ await Promise.all([
     assert.deepEqual([await page.inputValue('#sensitivity'), await page.inputValue('#span')], values)
     assert.equal(await height('#spectrum-box'), before[0])
   }),
-  scenario('móvil sin desbordamiento', { context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
-    await page.tap('#tone')
+  scenario('tema oscuro por defecto y elección guardada', { context: { colorScheme: 'light' } }, async (page) => {
+    const theme = () => page.evaluate(() => [document.documentElement.dataset.theme, document.querySelector('#theme').value])
+    assert.deepEqual(await theme(), ['dark', 'dark'])
+    for (const [choice, applied] of [['auto', 'light'], ['light', 'light'], ['dark', 'dark']]) {
+      await page.selectOption('#theme', choice)
+      await page.reload()
+      assert.deepEqual(await theme(), [applied, choice])
+    }
+    assert.equal(await page.locator('#tone, #tone-hz').count(), 0)
+  }),
+  scenario('móvil sin desbordamiento', { tone: true, context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
+    await page.tap('#mic')
     await page.waitForTimeout(1200)
     await page.locator('#plot').tap({ position: { x: 200, y: 100 } })
     assert.match(await text(page, 'cursor-hz'), /Hz/)

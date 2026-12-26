@@ -202,14 +202,14 @@ label {
   font-size: 13px;
 }
 
-.group label > :is(select, span, input[type='range']) {
+.group label > :is(select, input[type='range']) {
   display: block;
   margin-top: 3px;
 }
 
 button,
 select,
-input:is([type='number'], [type='text']) {
+input[type='text'] {
   height: 40px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -223,10 +223,6 @@ input:is([type='number'], [type='text']) {
 .theme select {
   height: 34px;
   margin-left: 4px;
-}
-
-input[type='number'] {
-  width: 92px;
 }
 
 input[type='range'] {
@@ -250,8 +246,7 @@ select:hover:enabled {
   border-color: var(--muted);
 }
 
-#mic,
-#tone {
+#mic {
   min-width: 160px;
 }
 

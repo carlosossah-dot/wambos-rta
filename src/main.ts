@@ -33,8 +33,6 @@ const ui = {
   marksClear: byId<HTMLButtonElement>('marks-clear'),
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
   mic: byId<HTMLButtonElement>('mic'),
-  tone: byId<HTMLButtonElement>('tone'),
-  toneHz: byId<HTMLInputElement>('tone-hz'),
   pause: byId<HTMLButtonElement>('pause'),
   peakMode: byId<HTMLSelectElement>('peak-mode'),
   peakReset: byId<HTMLButtonElement>('peak-reset'),
@@ -189,13 +187,12 @@ function statusText(): string {
     case 'idle':
       return 'Detenido'
     case 'starting':
-      return state.source === 'mic' ? 'Esperando el micrófono…' : 'Iniciando…'
+      return 'Esperando el micrófono…'
     case 'error':
       return 'No se pudo capturar audio'
     case 'running': {
       if (paused) return 'En pausa'
       const rate = `${(state.sampleRate / 1000).toLocaleString('es')} kHz`
-      if (state.source === 'tone') return `Tono de prueba a ${rate}, sin sonido en los altavoces`
       const filters = state.activeFilters.length
         ? `. El navegador mantiene activos estos filtros, que alteran la medida: ${state.activeFilters.join(', ')}`
         : ''
@@ -204,11 +201,13 @@ function statusText(): string {
   }
 }
 
+function isActive(): boolean {
+  return state.kind === 'running' || state.kind === 'starting'
+}
+
 function renderState(): void {
-  const source = state.kind === 'running' || state.kind === 'starting' ? state.source : null
   ui.status.textContent = statusText()
-  ui.mic.textContent = source === 'mic' ? 'Detener micrófono' : 'Iniciar micrófono'
-  ui.tone.textContent = source === 'tone' ? 'Detener tono' : 'Probar con un tono'
+  ui.mic.textContent = isActive() ? 'Detener micrófono' : 'Iniciar micrófono'
   ui.pause.disabled = state.kind !== 'running'
   ui.pause.textContent = paused ? 'Reanudar' : 'Pausar'
   // Cambiar la FFT exige audio nuevo y borraría la gráfica congelada.
@@ -218,27 +217,14 @@ function renderState(): void {
   ui.message.textContent =
     state.kind === 'error'
       ? ERROR_TEXT[state.code]
-      : state.kind === 'starting' && state.source === 'mic'
+      : state.kind === 'starting'
         ? 'Permite el uso del micrófono cuando el navegador lo pida.'
         : IDLE_MESSAGE
 }
 
-function toggle(source: 'mic' | 'tone'): void {
-  const active = (state.kind === 'running' || state.kind === 'starting') && state.source === source
-  if (active) engine.stop()
-  else void engine.start(source)
-}
-
-ui.mic.addEventListener('click', () => toggle('mic'))
-ui.tone.addEventListener('click', () => toggle('tone'))
-ui.toneHz.addEventListener('input', () => {
-  const hz = ui.toneHz.valueAsNumber
-  if (hz >= MIN_HZ && hz <= MAX_HZ) engine.setToneFrequency(hz)
-})
-ui.toneHz.addEventListener('change', () => {
-  const hz = Math.min(MAX_HZ, Math.max(MIN_HZ, ui.toneHz.valueAsNumber || 1000))
-  ui.toneHz.value = String(hz)
-  engine.setToneFrequency(hz)
+ui.mic.addEventListener('click', () => {
+  if (isActive()) engine.stop()
+  else void engine.start()
 })
 ui.pause.addEventListener('click', () => {
   paused = !paused
@@ -457,7 +443,7 @@ function storedTheme(): string | null {
 }
 
 const saved = storedTheme()
-if (saved === 'light' || saved === 'dark') ui.theme.value = saved
+if (saved === 'light' || saved === 'auto') ui.theme.value = saved
 ui.theme.addEventListener('change', () => {
   try {
     localStorage.setItem('theme', ui.theme.value)

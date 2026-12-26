@@ -3,14 +3,15 @@ import { hzToUnit, unitToHz } from './dsp/scale'
 import { weightingDb, type Weighting } from './dsp/weighting'
 import { dbUnit } from './format'
 import type { Mark } from './marks'
+import { ScrollClock } from './scroll-clock'
 import { drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
 
 /** Colores de menor a mayor nivel; la luminosidad siempre crece. */
 const STOPS = [[9, 16, 20], [18, 58, 74], [22, 122, 122], [92, 186, 110], [228, 214, 92], [255, 250, 214]]
 /** Centro de las etiquetas de marcas, en píxeles CSS desde el borde de la imagen. */
 const BADGE_Y = 11
-/** Filas de imagen aproximadas para cualquier duración. */
-const IMAGE_ROWS = 480
+/** Desplazamiento mínimo, en píxeles físicos, que merece volver a pintar. */
+const MIN_SHIFT = 0.1
 
 function colorAt(unit: number): number[] {
   const at = Math.min(1, Math.max(0, unit)) * (STOPS.length - 1)
@@ -20,7 +21,8 @@ function colorAt(unit: number): number[] {
 
 /**
  * Cascada: lo más reciente arriba. Cada fila se pinta una sola vez en una
- * imagen circular; desplazarse es solo volver a copiarla.
+ * imagen circular; desplazarse es solo volver a copiarla. La imagen guarda dos
+ * copias seguidas, para sacar siempre un trozo entero, sin costura.
  */
 export class SpectrogramView {
   cursorHz: number | null = null
@@ -44,7 +46,12 @@ export class SpectrogramView {
   /** Corrección por columna, en pasos de 0,5 dB como la historia. */
   private offsets = new Int16Array(1)
   private painted = 0
+  private readonly clock = new ScrollClock()
+  /** Posición del reloj en el último dibujo. */
+  private drawnAt = 0
   private rowsPerLine = 1
+  /** Líneas de cada copia de la imagen. */
+  private lines = 1
   private line = new Uint8Array(1)
   private pixels: ImageData | null = null
   private colors = { text: '', mark: '', onMark: '', font: '' }
@@ -56,6 +63,7 @@ export class SpectrogramView {
       canvas.width = this.axes.width = width
       canvas.height = this.axes.height = height
       this.area = plotArea(width, height, ratio)
+      if (this.fittingRowsPerLine() !== this.rowsPerLine) this.stale = true
       this.refreshTheme()
       onResize()
     })
@@ -76,6 +84,18 @@ export class SpectrogramView {
   setWeighting(weighting: Weighting): void {
     this.weighting = weighting
     this.stale = this.axesStale = true
+  }
+
+  /** Avanza hasta la hora `now` del cuadro. Dice si se movió lo bastante para volver a pintar. */
+  advance(now: number): boolean {
+    if (!this.history) return true
+    this.clock.advance(now, this.history.count, this.history.rowSeconds)
+    return ((this.clock.position - this.drawnAt) / this.visibleRows()) * this.area.height >= MIN_SHIFT
+  }
+
+  /** Deja de avanzar hasta el siguiente `advance`. */
+  hold(): void {
+    this.clock.hold()
   }
 
   /** Ruido de fondo y nivel más alto de lo que se ve, o null si no hay señal. */
@@ -105,7 +125,7 @@ export class SpectrogramView {
   /** Fila que está a esa altura, o null si todavía no hay datos ahí. */
   depthToRow(depth: number): number | null {
     if (!this.history) return null
-    const row = Math.ceil(this.history.count - depth * this.visibleRows()) - 1
+    const row = Math.ceil(this.clock.position - depth * this.visibleRows()) - 1
     return this.history.has(row) ? row : null
   }
 
@@ -118,7 +138,7 @@ export class SpectrogramView {
   /** Posición vertical de una fila en píxeles CSS, o null si ya salió de la vista. */
   rowToY(row: number): number | null {
     if (!this.history) return null
-    const depth = (this.history.count - row - 0.5) / this.visibleRows()
+    const depth = (this.clock.position - row - 0.5) / this.visibleRows()
     return depth < 0 || depth > 1 ? null : (this.area.top + depth * this.area.height) / this.area.ratio
   }
 
@@ -126,7 +146,9 @@ export class SpectrogramView {
     if (history !== this.history) {
       this.history = history
       this.stale = true
+      this.clock.reset()
     }
+    this.drawnAt = this.clock.position
     // Oculta: las filas nuevas se pintan al volver a mostrarla.
     if (this.canvas.clientWidth === 0) return
     const { ctx, area } = this
@@ -147,11 +169,18 @@ export class SpectrogramView {
     return this.seconds / (this.history?.rowSeconds ?? 1)
   }
 
+  /** Filas por línea para que haya, como mucho, una línea por píxel: al encoger la imagen parpadearía. */
+  private fittingRowsPerLine(): number {
+    return Math.max(1, Math.ceil(this.visibleRows() / this.area.height))
+  }
+
   private rebuild(history: SpectrogramHistory): void {
     const visible = this.visibleRows()
-    this.rowsPerLine = Math.max(1, Math.ceil(visible / IMAGE_ROWS))
+    this.rowsPerLine = this.fittingRowsPerLine()
+    // Unas líneas de más cubren el retraso del reloj.
+    this.lines = Math.ceil((visible + 16) / this.rowsPerLine) + 2
     this.image.width = history.columns
-    this.image.height = Math.ceil(visible / this.rowsPerLine) + 2
+    this.image.height = 2 * this.lines
     this.line = new Uint8Array(history.columns)
     this.pixels = this.imageCtx.createImageData(history.columns, 1)
     for (let i = 0; i < 256; i++) {
@@ -168,11 +197,11 @@ export class SpectrogramView {
   private paintNewRows(history: SpectrogramHistory): void {
     if (this.stale) this.rebuild(history)
     if (this.painted === history.count) return
-    const { rowsPerLine, line, palette, image, offsets } = this
+    const { rowsPerLine, line, lines, palette, offsets } = this
     const pixels = this.pixels!
     const last = Math.floor((history.count - 1) / rowsPerLine)
     // La última línea pudo quedar a medias: se repinta.
-    const first = Math.max(Math.floor(this.painted / rowsPerLine), last - image.height + 1)
+    const first = Math.max(Math.floor(this.painted / rowsPerLine), last - lines + 1)
     for (let l = first; l <= last; l++) {
       history.maxRows(l * rowsPerLine, (l + 1) * rowsPerLine, line)
       for (let x = 0; x < line.length; x++) {
@@ -184,31 +213,27 @@ export class SpectrogramView {
         pixels.data[to + 3] = 255
       }
       this.imageCtx.putImageData(pixels, 0, this.slot(l))
+      this.imageCtx.putImageData(pixels, 0, this.slot(l) + lines)
     }
     this.painted = history.count
   }
 
   /** Las líneas nuevas van hacia arriba en la imagen circular. */
   private slot(line: number): number {
-    return this.image.height - 1 - (line % this.image.height)
+    return this.lines - 1 - (line % this.lines)
   }
 
   private copyImage(history: SpectrogramHistory): void {
     if (history.count === 0) return
-    const { ctx, area, image, rowsPerLine } = this
+    const { ctx, area, image, lines, rowsPerLine } = this
     const last = Math.floor((history.count - 1) / rowsPerLine)
     const lineHeight = (rowsPerLine / this.visibleRows()) * area.height
-    const y = area.top + ((history.count - (last + 1) * rowsPerLine) / this.visibleRows()) * area.height
-    const slot = this.slot(last)
-    const below = image.height - slot
+    const y = area.top + ((this.clock.position - (last + 1) * rowsPerLine) / this.visibleRows()) * area.height
     ctx.save()
     ctx.beginPath()
     ctx.rect(area.left, area.top, area.width, area.height)
     ctx.clip()
-    ctx.drawImage(image, 0, slot, image.width, below, area.left, y, area.width, below * lineHeight)
-    if (slot > 0) {
-      ctx.drawImage(image, 0, 0, image.width, slot, area.left, y + below * lineHeight, area.width, slot * lineHeight)
-    }
+    ctx.drawImage(image, 0, this.slot(last), image.width, lines, area.left, y, area.width, lines * lineHeight)
     ctx.restore()
   }
 

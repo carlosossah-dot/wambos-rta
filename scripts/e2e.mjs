@@ -1,5 +1,6 @@
 // Verifica la app compilada en Edge real (o CHANNEL=chrome). Uso: npm run e2e
 // Con SITE=<dirección> revisa un sitio ya publicado en vez de dist/.
+// Con ONLY=<texto> ejecuta solo los escenarios cuyo nombre lo contiene.
 // Con SHOTS=<carpeta> guarda capturas de pantalla.
 import assert from 'node:assert/strict'
 import { copyFile, readFile, writeFile } from 'node:fs/promises'
@@ -45,7 +46,7 @@ async function startTone(page) {
 }
 
 const scenarios = []
-const scenario = (...args) => scenarios.push(args)
+const scenario = (...args) => args[0].includes(process.env.ONLY ?? '') && scenarios.push(args)
 
 /** Servidor propio de dist/, que se puede apagar o hacer que publique otra versión. */
 /** Versión del service worker ya compactado: 12 cifras hexadecimales entre comillas. */
@@ -73,7 +74,7 @@ async function serveDist() {
   }
 }
 
-async function run(name, { args = [], context = {}, tone = false }, body) {
+async function run(name, { args = [], context = {}, tone = false, splash = false }, body) {
   const browser = await chromium.launch({ channel: process.env.CHANNEL ?? 'msedge', args })
   try {
     const page = await (await browser.newContext(context)).newPage()
@@ -81,6 +82,7 @@ async function run(name, { args = [], context = {}, tone = false }, body) {
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     if (tone) await page.addInitScript(installTone)
+    if (!splash) await page.addInitScript(() => sessionStorage.setItem('splash', 'seen'))
     await page.goto(url)
     await body(page)
     assert.deepEqual(errors, [], 'errores en la consola')
@@ -619,9 +621,201 @@ scenario('móvil sin desbordamiento', { tone: true, context: { viewport: { width
     await page.locator('#plot').tap({ position: { x: 200, y: 100 } })
     assert.match(await text(page, 'cursor-hz'), /Hz/)
     assert.ok((await page.locator('#view').boundingBox()).width > 150, 'selector de vista cortado')
+    for (const width of [375, 360]) {
+      await page.setViewportSize({ width, height: 760 })
+      const [logo, title, theme] = await Promise.all(['.logo', 'h1', '#theme'].map((s) => page.locator(`header ${s}`).boundingBox()))
+      assert.ok(title.x - logo.x - logo.width < 12, 'el nombre va junto al logo')
+      assert.ok(theme.y < logo.y + logo.height / 2, `la cabecera se parte a ${width} px`)
+    }
+    await page.setViewportSize({ width: 375, height: 760 })
+    await page.waitForTimeout(200)
     assert.ok(await page.evaluate(() => Math.abs(plot.width - plot.clientWidth * devicePixelRatio) <= 2), 'canvas borroso')
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'desborda a lo ancho')
     if (shots) await page.screenshot({ path: `${shots}/movil.png`, fullPage: true })
+})
+
+const focused = (page) => page.evaluate(() => document.activeElement.id || document.activeElement.getAttribute('aria-label'))
+scenario('accesibilidad: recuperar marcas y conservar el foco', { context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+  const ids = () => page.locator('#marks .badge').allInnerTexts()
+  await page.focus('#plot')
+  for (let i = 1; i <= 3; i++) {
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    assert.match(await page.locator('#announcer').textContent(), new RegExp(`^Marca ${i} añadida: `))
+  }
+  await page.locator('#marks input').nth(1).fill('Segunda')
+  const before = await page.locator('#marks li').nth(1).innerText()
+  await page.getByRole('button', { name: 'Quitar la marca 2', exact: true }).press('Enter')
+  assert.deepEqual(await ids(), ['1', '3'])
+  assert.equal(await focused(page), 'Quitar la marca 3')
+  assert.equal(await page.locator('#announcer').textContent(), 'Marca 2 quitada')
+  await page.getByRole('button', { name: 'Recuperar marca 2' }).press('Enter')
+  assert.deepEqual(await ids(), ['1', '2', '3'], 'vuelve a su sitio')
+  assert.equal(await page.locator('#marks li').nth(1).innerText(), before)
+  assert.equal(await page.locator('#marks input').nth(1).inputValue(), 'Segunda')
+  assert.equal(await focused(page), 'Quitar la marca 2')
+  assert.ok(await page.locator('#marks-undo').isHidden())
+
+  // Una marca nueva no ocupa el número de una quitada.
+  await page.getByRole('button', { name: 'Quitar la marca 3', exact: true }).click()
+  await page.focus('#plot')
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await ids(), ['1', '2', '4'])
+  await page.click('#marks-undo')
+  assert.deepEqual(await ids(), ['1', '2', '3', '4'])
+
+  // Al quitar la última, el foco pasa a recuperarla; se recuperan todas, de la última a la primera.
+  for (let i = 0; i < 4; i++) await page.locator('#marks li button').first().press('Enter')
+  assert.equal(await focused(page), 'marks-undo')
+  for (let i = 0; i < 4; i++) await page.click('#marks-undo')
+  assert.deepEqual(await ids(), ['1', '2', '3', '4'])
+  await page.reload()
+  assert.deepEqual(await ids(), ['1', '2', '3', '4'], 'lo recuperado se guarda')
+
+  page.on('dialog', (d) => d.accept())
+  await page.locator('#marks-clear').press('Enter')
+  assert.equal(await focused(page), 'marks-title')
+  assert.ok(await page.locator('#marks-undo').isHidden())
+})
+scenario('accesibilidad: teclado en el espectrograma, referencias y error de imagen', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+  await page.selectOption('#duration', '10')
+  await startTone(page)
+  await page.waitForTimeout(2500)
+  await page.click('#pause')
+  const detail = () => text(page, 'cursor-db')
+  await page.focus('#spectrogram')
+  await page.keyboard.press('ArrowDown')
+  assert.match(await detail(), /hace 0,0 s$/)
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowDown')
+  assert.match(await detail(), /dBFS, hace 1,0 s$/)
+  assert.equal(await text(page, 'cursor-hz'), '1,00 kHz', 'bajar no cambia la frecuencia')
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await text(page, 'cursor-hz'), '1,03 kHz')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowUp')
+  assert.match(await page.locator('#spectrogram').getAttribute('aria-valuetext'), /kHz, .*hace 0,9 s$/)
+  await page.keyboard.press('Enter')
+  assert.match(await page.locator('#marks li').innerText(), /A las \d+:\d\d:\d\d: −\d/)
+  // En el espectro, el cursor deja de tener momento.
+  await page.focus('#plot')
+  assert.doesNotMatch(await detail(), /hace/)
+  await page.keyboard.press('Enter')
+  assert.match(await page.locator('#marks li').nth(1).innerText(), /Al marcar: −/)
+
+  for (let i = 1; i <= 2; i++) {
+    await page.click('#reference-save')
+    assert.equal(await page.locator('#announcer').textContent(), `Referencia ${i} guardada`)
+  }
+
+  // Dos fallos distintos: sin PNG y con excepción. El siguiente intento correcto quita el aviso.
+  for (const failure of ['done(null)', 'throw new Error()']) {
+    await page.evaluate((code) => {
+      window.toBlob ??= HTMLCanvasElement.prototype.toBlob
+      HTMLCanvasElement.prototype.toBlob = new Function('done', code)
+    }, failure)
+    await page.click('#save-image')
+    await page.locator('#status.error').waitFor({ timeout: 3000 })
+    assert.match(await text(page, 'status'), /^No se pudo guardar la imagen\. Vuelve a intentarlo/)
+  }
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.toBlob })
+  await Promise.all([page.waitForEvent('download'), page.click('#save-image')])
+  assert.equal(await text(page, 'status'), 'En pausa')
+  assert.equal(await page.locator('#status.error').count(), 0)
+
+  // Con el micrófono detenido «Guardar referencia» no admite el foco.
+  await page.click('#mic')
+  page.on('dialog', (d) => d.accept())
+  await page.locator('#references .remove').first().press('Enter')
+  assert.equal(await focused(page), 'Quitar Referencia 2')
+  await page.locator('#references .remove').press('Enter')
+  assert.equal(await focused(page), 'reference-title')
+})
+scenario('accesibilidad: un nombre largo no desborda', { tone: true, context: { viewport: { width: 1280, height: 900 } } }, async (page) => {
+  await startTone(page)
+  await page.waitForTimeout(800)
+  await page.click('#pause')
+  await page.click('#reference-save')
+  await page.fill('#references [type=text]', 'M'.repeat(40))
+  for (const width of [1280, 1000, 700, 641, 375]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.focus('#spectrogram')
+    await page.keyboard.press('Escape')
+    const top = () => page.locator('#plot').evaluate((c) => c.getBoundingClientRect().y + scrollY)
+    const empty = await top()
+    await page.focus('#plot')
+    await page.keyboard.press('ArrowRight')
+    assert.match(await page.locator('#cursor-db').textContent(), /vs\. M{40}\)$/)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `desborda a ${width} px`)
+    if (width > 640) assert.equal(await top(), empty, `el cursor mueve la gráfica a ${width} px`)
+    await shotFull(page, `nombre-largo-${width}`)
+  }
+})
+
+scenario('logo al abrir y en la cabecera', { splash: true, context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
+  const splash = page.locator('#splash')
+  // Tiempos según el propio navegador: no dependen de lo que tarde la prueba.
+  const timing = await splash.evaluate((e) => [e, e.firstElementChild].map((n) => {
+    const { delay, duration } = n.getAnimations()[0].effect.getComputedTiming()
+    return [delay, duration]
+  }))
+  assert.deepEqual(timing, [[2000, 500], [0, 500]])
+  const at = (ms) => splash.evaluate((e, ms) => {
+    const all = e.getAnimations({ subtree: true })
+    for (const a of all) { a.pause(); a.currentTime = ms }
+    return [getComputedStyle(e).opacity, getComputedStyle(e.firstElementChild).opacity].map(Number)
+  }, ms)
+  assert.deepEqual(await at(0), [1, 0])
+  const [, entering] = await at(250)
+  assert.ok(entering > 0.2 && entering < 0.9, `entrada: ${entering}`)
+  assert.deepEqual(await at(1250), [1, 1])
+  await shot(page, 'logo-inicio')
+  const [leaving] = await at(2250)
+  assert.ok(leaving > 0.2 && leaving < 0.9, `salida: ${leaving}`)
+  await splash.evaluate((e) => e.getAnimations({ subtree: true }).forEach((a) => a.play()))
+  await splash.waitFor({ state: 'detached', timeout: 3000 })
+  const logo = await page.locator('header .logo').boundingBox()
+  assert.ok(logo.x < 40 && logo.y < 40 && logo.width > 25, JSON.stringify(logo))
+  await shot(page, 'logo-cabecera')
+  await page.reload()
+  assert.equal(await splash.count(), 0, 'no se repite al recargar')
+  // Al abrirla de nuevo sale otra vez, y un toque lo adelanta.
+  await page.evaluate(() => sessionStorage.clear())
+  await page.reload()
+  const from = Date.now()
+  await splash.click()
+  await splash.waitFor({ state: 'detached', timeout: 3000 })
+  assert.ok(Date.now() - from < 1800, 'un clic debe adelantar el final')
+})
+scenario('espectrograma fluido', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+  // El círculo de una marca baja con la imagen: su altura en cada dibujo mide el movimiento.
+  await page.evaluate(() => {
+    const { arc } = CanvasRenderingContext2D.prototype
+    window.track = []
+    CanvasRenderingContext2D.prototype.arc = function (x, y, ...rest) {
+      if (this.canvas.id === 'spectrogram') window.track.push([performance.now(), y])
+      return arc.call(this, x, y, ...rest)
+    }
+  })
+  await page.selectOption('#duration', '10')
+  await startTone(page)
+  await page.waitForTimeout(1500)
+  const { width } = await page.locator('#spectrogram').boundingBox()
+  await page.locator('#spectrogram').click({ position: { x: width / 2, y: 40 } })
+  await page.mouse.move(5, 5)
+  await page.evaluate(() => { window.track.length = 0 })
+  await page.waitForTimeout(3000)
+  const track = await page.evaluate(() => window.track)
+  const rate = (track.length - 1) / ((track.at(-1)[0] - track[0][0]) / 1000)
+  const speed = (track.at(-1)[1] - track[0][1]) / (track.at(-1)[0] - track[0][0])
+  const off = track.map(([t, y]) => Math.abs(y - track[0][1] - speed * (t - track[0][0])))
+  if (process.env.TIMES) console.log(`      ${rate.toFixed(1)} dibujos/s, desvío máximo ${Math.max(...off).toFixed(2)} px`)
+  assert.ok(track.every(([, y], i) => i === 0 || y >= track[i - 1][1]), 'retrocede')
+  assert.ok(Math.max(...off) < 2, `avanza a tirones: ${Math.max(...off)} px`)
+  await page.click('#pause')
+  await page.waitForTimeout(200)
+  const drawn = await page.evaluate(() => window.track.length)
+  await page.waitForTimeout(400)
+  assert.equal(await page.evaluate(() => window.track.length), drawn, 'en pausa no debe seguir dibujando')
 })
 
 // Más navegadores a la vez compiten por el procesador y falsean los tiempos del audio.

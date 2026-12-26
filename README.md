@@ -31,7 +31,9 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 - Clic en el espectro (o Entrar con el cursor puesto): marca una frecuencia.
 - Clic en el espectrograma: marca frecuencia y momento. Es más fácil si antes pulsas **Pausar**.
+- Con el teclado, en el espectrograma: izquierda y derecha cambian la frecuencia; arriba y abajo, el momento.
 - Clic sobre una marca: permite cambiarle el nombre.
+- **Quitar** borra una marca; **Recuperar marca** la devuelve, hasta que recargues la página.
 
 **Exportar** guarda la lista en un CSV. Las marcas se guardan en el navegador. El audio y el espectrograma no: al detener la captura o recargar se conserva la hora de cada marca, pero ya no su punto en la gráfica.
 
@@ -67,4 +69,4 @@ Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de 
 
 ## Icono
 
-`design/icono.svg` es el original del icono: el logo de Wambos con «RTA». Los PNG de `public/` salen de él; `favicon.svg` lleva solo el símbolo, porque las letras no se leen a ese tamaño.
+`design/icono.svg` es el original del icono: el logo de Wambos con «RTA». Los PNG de `public/` salen de él; `favicon.svg` lleva solo el símbolo, porque las letras no se leen a ese tamaño. En `index.html` están los mismos trazos: el logo completo al abrir la app y el símbolo en la cabecera.

@@ -1,3 +1,4 @@
+import { announce } from './announce'
 import { AudioEngine, BLOCK_SIZE, type EngineState } from './audio/engine'
 import { ERROR_TEXT } from './audio/errors'
 import { BAND_COUNT, BAND_NAMES, ThirdOctaveBands, bandAt, bandCenter } from './dsp/bands'
@@ -16,10 +17,12 @@ import { setupPwa } from './pwa'
 import { keepAwake } from './wake-lock'
 import { ReferenceRecorder, curveAt } from './reference'
 import { MAX_REFERENCES, ReferenceList, referenceName, type SavedReference } from './reference-list'
+import { setupSplash } from './splash'
 import { SpectrogramView } from './spectrogram-view'
 import { SpectrumView } from './spectrum-view'
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+setupSplash(byId('splash'))
 const ui = {
   status: byId('status'),
   canvas: byId<HTMLCanvasElement>('plot'),
@@ -41,6 +44,8 @@ const ui = {
   references: byId('references'),
   referenceInfo: byId('reference-info'),
   marksExport: byId<HTMLButtonElement>('marks-export'),
+  marksTitle: byId('marks-title'),
+  marksUndo: byId<HTMLButtonElement>('marks-undo'),
   marksClear: byId<HTMLButtonElement>('marks-clear'),
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
   mic: byId<HTMLButtonElement>('mic'),
@@ -85,20 +90,38 @@ let historyMap: ColumnMap | null = null
 const curveRow = new Float32Array(HISTORY_COLUMNS)
 const historyRow = new Float32Array(HISTORY_COLUMNS)
 
-// --- Dibujo: un cuadro solo cuando hay algo nuevo ---
+// --- Dibujo: el espectro, solo cuando hay algo nuevo; el espectrograma se desplaza en cada cuadro ---
 
+/** Si en este tiempo no llega audio, se deja de animar. */
+const STALL_MS = 500
 let frame = 0
+let lastBlock = -Infinity
+/** Qué hay que rehacer en el próximo cuadro: todo, o solo lo que depende del audio nuevo. */
+let allStale = true
+let audioStale = false
 let lastReadout = -Infinity
 const dominant = { hz: 0, db: 0 }
 
-function requestDraw(): void {
+function requestFrame(): void {
   if (frame === 0) frame = requestAnimationFrame(draw)
+}
+
+function requestDraw(): void {
+  allStale = true
+  requestFrame()
 }
 
 function draw(now: number): void {
   frame = 0
-  drawViews()
-  if (now - lastReadout >= READOUT_INTERVAL_MS) {
+  const live = state.kind === 'running' && !paused && now - lastBlock < STALL_MS
+  const moved = live && spectrogram.advance(now)
+  if (!live) spectrogram.hold()
+  const fresh = allStale || audioStale
+  if (fresh) drawSpectrum()
+  if (allStale || moved) spectrogram.draw(history, marks.items)
+  allStale = audioStale = false
+  if (live && !ui.spectrogramBox.hidden) requestFrame()
+  if (fresh && now - lastReadout >= READOUT_INTERVAL_MS) {
     lastReadout = now
     updateReadouts()
   }
@@ -241,7 +264,9 @@ const engine = new AudioEngine(
       history.push(historyRow, Date.now())
       recordReference()
     }
-    requestDraw()
+    lastBlock = performance.now()
+    audioStale = true
+    requestFrame()
   },
 )
 
@@ -268,10 +293,14 @@ function isActive(): boolean {
   return state.kind === 'running' || state.kind === 'starting'
 }
 
+function showStatus(text: string, error: boolean): void {
+  ui.status.textContent = text
+  ui.status.classList.toggle('error', error)
+}
+
 function renderState(): void {
   keepAwake(state.kind === 'running' && !paused)
-  ui.status.textContent = statusText()
-  ui.status.classList.toggle('error', state.kind === 'error')
+  showStatus(statusText(), state.kind === 'error')
   ui.mic.textContent = isActive() ? 'Detener micrófono' : 'Iniciar micrófono'
   ui.pause.disabled = state.kind !== 'running'
   ui.pause.textContent = paused ? 'Reanudar' : 'Pausar'
@@ -418,9 +447,18 @@ const KEY_OCTAVES: Record<string, number> = {
   ArrowLeft: -1 / 24, ArrowDown: -1 / 24, ArrowRight: 1 / 24, ArrowUp: 1 / 24, PageDown: -1, PageUp: 1,
 }
 
+/** Parte de la altura del espectrograma que avanza el cursor con cada pulsación. */
+const KEY_DEPTH = 0.01
+
 function onKey(event: KeyboardEvent): void {
   let hz = view.cursorHz
-  if (event.key in KEY_OCTAVES && event.currentTarget === ui.canvas && bandMode()) {
+  let depth = event.currentTarget === ui.spectrogram ? spectrogram.cursorDepth : null
+  if (event.currentTarget === ui.spectrogram && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    // Lo más reciente está arriba. La primera pulsación pone el cursor en «ahora».
+    const step = event.key === 'ArrowDown' ? KEY_DEPTH : -KEY_DEPTH
+    depth = depth === null ? 0 : Math.min(1, Math.max(0, depth + step))
+    hz ??= 1000
+  } else if (event.key in KEY_OCTAVES && event.currentTarget === ui.canvas && bandMode()) {
     // De banda en banda; una octava son tres.
     const step = Math.sign(KEY_OCTAVES[event.key]) * (event.key.startsWith('Page') ? 3 : 1)
     hz = hz === null ? 1000 : bandCenter(Math.min(BAND_COUNT - 1, Math.max(0, bandAt(hz) + step)))
@@ -435,8 +473,12 @@ function onKey(event: KeyboardEvent): void {
     return
   } else return
   event.preventDefault()
-  setCursor(hz, hz === null ? null : spectrogram.cursorDepth)
+  setCursor(hz, hz === null ? null : depth)
 }
+// En el espectro el cursor no tiene momento: se descarta el que traiga del espectrograma.
+ui.canvas.addEventListener('focus', () => {
+  if (spectrogram.cursorDepth !== null) setCursor(view.cursorHz)
+})
 
 /** Distancia en píxeles que separa un clic de un arrastre, y una marca de otra. */
 const CLICK_SLOP = 6
@@ -516,6 +558,7 @@ function finishRecording(): void {
   const done = recorder.finish(pipeline.fftSize, Date.now())
   recorder = null
   references.add(done)
+  if (references.active) announce(`${referenceName(references.active)} guardada`)
   revealSpectrum()
 }
 
@@ -597,15 +640,17 @@ async function saveImage(): Promise<void> {
       text: [mark.name, formatHz(mark.hz), markOrigin(mark)].filter(Boolean).join(' · '),
     })),
   })
-  if (!blob) {
-    ui.status.textContent = 'No se pudo crear la imagen'
-    return
-  }
+  if (!blob) throw new Error('El navegador no generó el PNG')
   const stamp = time.toLocaleString('sv').replace(' ', '-').replaceAll(':', '')
   await saveFile(new File([blob], `wambos-rta-${stamp}.png`, { type: 'image/png' }))
 }
 
-ui.saveImage.addEventListener('click', () => void saveImage())
+ui.saveImage.addEventListener('click', () => {
+  showStatus(statusText(), state.kind === 'error') // quita el aviso de un intento anterior
+  saveImage().catch(() => {
+    showStatus('No se pudo guardar la imagen. Vuelve a intentarlo o reduce la altura de las gráficas.', true)
+  })
+})
 
 // --- Marcas ---
 
@@ -638,6 +683,9 @@ function renderMarks(): void {
   ui.marksClear.hidden = marks.items.length < 2
   ui.marksExport.hidden = marks.items.length === 0
   ui.marksHelp.hidden = marks.items.length > 0
+  const last = marks.removed.at(-1)
+  ui.marksUndo.hidden = !last
+  if (last) ui.marksUndo.textContent = `Recuperar marca ${last.id}`
 }
 
 ui.markDominant.addEventListener('click', () => {
@@ -651,8 +699,9 @@ ui.marksExport.addEventListener('click', () => {
 ui.marksClear.addEventListener('click', () => {
   if (!confirm(`¿Quitar las ${marks.items.length} marcas?`)) return
   marks.clear()
-  ui.markDominant.focus()
+  ui.marksTitle.focus()
 })
+ui.marksUndo.addEventListener('click', () => marks.restore())
 
 // --- Tema ---
 

@@ -1,3 +1,4 @@
+import { announce } from './announce'
 import { MAX_HZ, MIN_HZ } from './dsp/scale'
 import { isWeighting, type Weighting } from './dsp/weighting'
 import { formatDb, formatHz } from './format'
@@ -57,6 +58,8 @@ export function markOrigin(mark: Mark): string {
 /** Marcas y su lista en la página. */
 export class MarkList {
   items: Mark[]
+  /** Quitadas que aún se pueden recuperar; la última, al final. */
+  readonly removed: Mark[] = []
   private readonly list: HTMLElement
   private readonly onChange: () => void
   private readonly live = new Map<number, { label: Text; value: HTMLElement }>()
@@ -75,16 +78,19 @@ export class MarkList {
   }
 
   add(mark: Omit<Mark, 'id' | 'name'>): Mark {
-    const id = this.items.reduce((max, m) => Math.max(max, m.id), 0) + 1
+    // Cuentan también las quitadas: al recuperarlas, su número debe seguir libre.
+    const id = [...this.items, ...this.removed].reduce((max, m) => Math.max(max, m.id), 0) + 1
     const added = { ...mark, id, name: '' }
     this.items.push(added)
     this.list.append(this.createRow(added))
     this.changed()
+    announce(`Marca ${id} añadida: ${formatHz(added.hz)}`)
     return added
   }
 
   clear(): void {
     this.items = []
+    this.removed.length = 0
     this.live.clear()
     this.list.replaceChildren()
     this.changed()
@@ -92,7 +98,7 @@ export class MarkList {
 
   /** La captura terminó: sus filas ya no existen, pero la marca conserva frecuencia y hora. */
   detachRows(): void {
-    for (const mark of this.items) mark.row = null
+    for (const mark of [...this.items, ...this.removed]) mark.row = null
   }
 
   focus(mark: Mark): void {
@@ -114,8 +120,24 @@ export class MarkList {
     row?.remove()
     this.live.delete(mark.id)
     this.items = this.items.filter((m) => m !== mark)
+    this.removed.push(mark)
     this.changed()
-    next?.focus()
+    announce(`Marca ${mark.id} quitada`)
+    ;(next ?? document.getElementById('marks-undo'))?.focus()
+  }
+
+  /** Devuelve a su sitio la última marca quitada. */
+  restore(): void {
+    const mark = this.removed.pop()
+    if (!mark) return
+    const found = this.items.findIndex((m) => m.id > mark.id)
+    const index = found === -1 ? this.items.length : found
+    const row = this.createRow(mark)
+    this.list.insertBefore(row, this.list.children[index] ?? null)
+    this.items.splice(index, 0, mark)
+    this.changed()
+    announce(`Marca ${mark.id} recuperada`)
+    row.querySelector('button')?.focus()
   }
 
   private changed(): void {

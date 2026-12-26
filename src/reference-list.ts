@@ -165,9 +165,15 @@ export class ReferenceList {
     remove.textContent = 'Quitar'
     remove.addEventListener('click', () => {
       if (!confirm(`¿Quitar «${referenceName(item)}»? No se puede recuperar.`)) return
+      const index = this.items.indexOf(item)
+      const next = this.items[index + 1] ?? this.items[index - 1]
       this.items = this.items.filter((other) => other !== item)
-      this.changed()
-      document.getElementById('reference-save')?.focus()
+      if (next) this.changedFrom(next, '.remove')
+      else {
+        // «Guardar referencia» puede estar desactivado; el título siempre admite el foco.
+        this.changed()
+        document.getElementById('reference-title')?.focus()
+      }
     })
 
     const describe = () => {

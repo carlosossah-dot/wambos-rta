@@ -73,6 +73,44 @@ header {
   gap: 4px 16px;
 }
 
+.logo {
+  height: 34px;
+  margin-right: -6px;
+}
+
+/* 2,5 s en total: 0,5 s de entrada, 1,5 s visible y 0,5 s de salida (ver splash.ts). */
+#splash {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  animation: fade-out 0.5s 2s ease-in forwards;
+}
+
+#splash svg {
+  width: min(60vw, 45vh, 300px);
+  animation: fade-in 0.5s ease-out both;
+}
+
+[data-splash='seen'] #splash {
+  display: none;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
 h1 {
   font-size: 18px;
   font-weight: 650;
@@ -125,6 +163,17 @@ footer {
 
 .readouts > div {
   min-width: 250px;
+}
+
+/* Ancho fijo, no según el texto: así mover el cursor no cambia de línea las lecturas. */
+.readouts > div:last-child {
+  flex: 1 1 440px;
+  min-width: 0;
+}
+
+.readouts > div:last-child dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 dt {
@@ -420,7 +469,11 @@ section {
 
 @media (max-width: 640px) {
   header {
-    justify-content: space-between;
+    column-gap: 12px;
+  }
+
+  .theme {
+    margin-left: auto;
   }
 
   #status {
@@ -457,6 +510,7 @@ section {
     margin-left: 0;
     font-size: 15px;
     white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   #marks li {
@@ -513,6 +567,7 @@ section {
   }
 
   .theme select {
-    width: auto;
+    width: 116px;
+    padding: 0 6px;
   }
 }

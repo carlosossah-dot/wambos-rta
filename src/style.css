@@ -69,12 +69,18 @@ body {
 }
 
 /*
- * iOS desenfoca lo que pasa bajo la barra de estado. Con una franja fija y opaca
- * en el borde toma su color, y la página se desplaza por debajo sin verse.
+ * iOS 26 desenfoca la parte alta de la página, salvo que en el borde haya un
+ * elemento fijo y opaco: entonces la barra de estado toma su color. Tiene que ser
+ * un elemento real (WebKit no ve los pseudoelementos), de más de 10 px de alto y
+ * casi todo el ancho. Ver LocalFrameView::fixedContainerEdges en WebKit.
  */
+#top-edge {
+  display: none;
+}
+
 @media (pointer: coarse) {
-  body::before {
-    content: '';
+  #top-edge {
+    display: block;
     position: fixed;
     z-index: 4;
     inset: 0 0 auto;

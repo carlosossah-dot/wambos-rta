@@ -1020,21 +1020,30 @@ scenario('maximizar en el iPhone, sin pantalla completa nativa', { tone: true, c
   await page.evaluate(() => { Element.prototype.requestFullscreen = undefined })
   const cdp = await page.context().newCDPSession(page)
   const insets = (top, left, bottom) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, left, bottom, right: left } })
+  await insets(0, 0, 34) // instalada, la página empieza bajo la barra de estado
+  assert.equal(await page.evaluate(() => document.querySelector('#top-edge').offsetHeight), 12, 'WebKit descarta las franjas de 10 px o menos')
   await insets(59, 0, 34)
   // La franja opaca cubre la barra de estado y el logo empieza por debajo de ella.
-  const strip = await page.evaluate(() => {
-    const { position, height, backgroundColor } = getComputedStyle(document.body, '::before')
-    return { position, height: parseFloat(height), same: backgroundColor === getComputedStyle(document.body).backgroundColor }
+  const edge = () => page.evaluate(() => {
+    // Lo que mira WebKit para no desenfocar: el elemento en el centro del borde, 4 px hacia dentro.
+    const found = document.elementFromPoint(innerWidth / 2, 4)
+    const { position, backgroundColor, opacity } = getComputedStyle(found)
+    const { width, height } = found.getBoundingClientRect()
+    return { id: found.id, position, opacity, height, wide: width === innerWidth, same: backgroundColor === getComputedStyle(document.body).backgroundColor }
   })
-  assert.deepEqual(strip, { position: 'fixed', height: 71, same: true })
+  const solid = { id: 'top-edge', position: 'fixed', opacity: '1', wide: true, same: true }
+  const strip = await edge()
+  assert.deepEqual(strip, { ...solid, height: 71 })
   assert.ok((await page.locator('.logo').boundingBox()).y >= strip.height)
   await shot(page, 'iphone-arriba')
   await startTone(page)
   await page.evaluate(() => scrollTo(0, 60))
   await shot(page, 'iphone-desplazado')
+  assert.deepEqual(await edge(), { ...solid, height: 71 }, 'también al desplazar')
   await page.locator('#spectrum-box .maximize').tap()
   await page.waitForTimeout(500)
   await shot(page, 'iphone-maximizado')
+  assert.deepEqual(await edge(), { ...solid, height: 71 }, 'también maximizada')
   const inside = async (width, height) => {
     for (const id of ['#spectrum-box', '#mic']) {
       const b = await page.locator(id).boundingBox()

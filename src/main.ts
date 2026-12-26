@@ -6,11 +6,12 @@ import { SpectrogramHistory } from './dsp/history'
 import { SpectrumPipeline } from './dsp/pipeline'
 import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
 import { binWeights, isWeighting, weightingDb, type Weighting } from './dsp/weighting'
-import { formatBand, formatDb, formatDifference, formatExactHz, formatHz, formatSeconds } from './format'
-import { MarkList, type Mark } from './marks'
+import { formatBand, formatDate, formatDb, formatDifference, formatExactHz, formatHz, formatSeconds } from './format'
+import { MarkList, markOrigin, type Mark } from './marks'
 import { PlotResizer } from './resizer'
 import { loadNumber, saveNumber } from './settings'
-import { marksToCsv, saveCsv } from './export'
+import { renderSnapshot } from './snapshot'
+import { marksToCsv, saveFile } from './export'
 import { setupPwa } from './pwa'
 import { keepAwake } from './wake-lock'
 import { ReferenceRecorder, curveAt, parseReference, serializeReference, type Reference } from './reference'
@@ -48,6 +49,7 @@ const ui = {
   total: byId('total'),
   weighting: byId<HTMLSelectElement>('weighting'),
   spectrumMode: byId<HTMLSelectElement>('spectrum-mode'),
+  saveImage: byId<HTMLButtonElement>('save-image'),
   peakMode: byId<HTMLSelectElement>('peak-mode'),
   peakReset: byId<HTMLButtonElement>('peak-reset'),
   smoothing: byId<HTMLInputElement>('smoothing'),
@@ -564,6 +566,7 @@ function cancelRecording(): void {
 }
 
 function renderReference(): void {
+  ui.saveImage.disabled = state.kind !== 'running' && reference === null
   ui.referenceSave.disabled = state.kind !== 'running' || recorder !== null
   ui.referenceSave.textContent = recorder ? 'Promediando 3 s…' : reference ? 'Sustituir referencia' : 'Guardar referencia'
   ui.referenceToggle.hidden = ui.referenceClear.hidden = reference === null
@@ -573,7 +576,7 @@ function renderReference(): void {
     ui.referenceInfo.textContent = 'Guarda la medida actual para compararla con las siguientes, por ejemplo antes y después de ecualizar.'
     return
   }
-  const when = new Date(reference.time).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })
+  const when = formatDate(reference.time)
   const size = Number(ui.fftSize.value)
   const mismatch =
     size !== reference.fftSize && !bandMode()
@@ -602,6 +605,45 @@ ui.referenceClear.addEventListener('click', () => {
 })
 reference = storedReference()
 showReference()
+
+// --- Imagen ---
+
+const optionText = (select: HTMLSelectElement) => select.selectedOptions[0].text
+
+async function saveImage(): Promise<void> {
+  drawViews()
+  updateReadouts()
+  // En pausa cuenta el momento de la medida, no el de guardar la imagen.
+  const time = new Date(history?.timeOf(history.count - 1) ?? Date.now())
+  const details = []
+  if (pipeline?.hasData) {
+    details.push(`Frecuencia dominante: ${ui.dominantHz.textContent} ${ui.dominantDb.textContent} · Nivel total: ${ui.total.textContent}`)
+  }
+  details.push(
+    `${optionText(ui.spectrumMode)} · Ponderación ${weighting} · Suavizado ${ui.smoothingValue.textContent} · FFT ${ui.fftSize.value}`,
+  )
+  if (reference && referenceVisible) details.push(`Referencia: ${formatDate(reference.time)}`)
+  details.push('Niveles relativos en dBFS, sin calibrar.')
+  const blob = await renderSnapshot({
+    title: 'Espectro',
+    date: time.toLocaleString('es', { dateStyle: 'long', timeStyle: 'medium' }),
+    // Con espacios duros, cada dato pasa entero a la línea siguiente.
+    details: details.map((text) => text.replaceAll(' ', '\u00a0').replaceAll('\u00a0·\u00a0', '\u00a0· ')),
+    plots: [ui.canvas, ui.spectrogram].filter((canvas) => canvas.clientWidth > 0),
+    marks: marks.items.map((mark) => ({
+      id: mark.id,
+      text: [mark.name, formatHz(mark.hz), markOrigin(mark)].filter(Boolean).join(' · '),
+    })),
+  })
+  if (!blob) {
+    ui.status.textContent = 'No se pudo crear la imagen'
+    return
+  }
+  const stamp = time.toLocaleString('sv').replace(' ', '-').replaceAll(':', '')
+  await saveFile(new File([blob], `espectro-${stamp}.png`, { type: 'image/png' }))
+}
+
+ui.saveImage.addEventListener('click', () => void saveImage())
 
 // --- Marcas ---
 
@@ -641,7 +683,8 @@ ui.markDominant.addEventListener('click', () => {
 })
 ui.marksExport.addEventListener('click', () => {
   // Fecha local en formato AAAA-MM-DD.
-  void saveCsv(marksToCsv(marks.items), `marcas-${new Date().toLocaleDateString('sv')}.csv`)
+  const name = `marcas-${new Date().toLocaleDateString('sv')}.csv`
+  void saveFile(new File([marksToCsv(marks.items)], name, { type: 'text/csv' }))
 })
 ui.marksClear.addEventListener('click', () => {
   if (!confirm(`¿Quitar las ${marks.items.length} marcas?`)) return
@@ -686,7 +729,7 @@ ui.theme.addEventListener('change', () => {
 systemDark.addEventListener('change', applyTheme)
 applyTheme()
 
-byId('version').textContent = `Versión del ${new Date(__BUILD_TIME__).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}.`
+byId('version').textContent = `Versión del ${formatDate(__BUILD_TIME__)}.`
 setupPwa({
   onOfflineReady: () => (byId('offline-ready').hidden = false),
   onUpdate: (apply) => {

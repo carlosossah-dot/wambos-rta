@@ -22,8 +22,7 @@ export function marksToCsv(marks: readonly Mark[]): string {
 }
 
 /** En el móvil abre el menú de compartir; en el ordenador descarga el archivo. */
-export async function saveCsv(csv: string, name: string): Promise<void> {
-  const file = new File([csv], name, { type: 'text/csv' })
+export async function saveFile(file: File): Promise<void> {
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] })
@@ -34,7 +33,7 @@ export async function saveCsv(csv: string, name: string): Promise<void> {
   }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(file)
-  link.download = name
+  link.download = file.name
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 10000)
 }

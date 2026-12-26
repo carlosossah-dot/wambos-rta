@@ -37,3 +37,7 @@ export function formatBand(hz: number): string {
 export function formatSeconds(seconds: number): string {
   return `${one.format(seconds)} s`
 }
+
+export function formatDate(time: number): string {
+  return new Date(time).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })
+}

@@ -41,6 +41,10 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de FFT.
 
+## Imagen
+
+**Guardar imagen** crea un PNG con las gráficas visibles, la fecha, las lecturas, los ajustes y las marcas. En el móvil abre el menú de compartir; en el ordenador lo descarga. En pausa lleva la hora de la medida.
+
 ## Ajustes de las gráficas
 
 - **Altura:** arrastra el tirador bajo cada gráfica, o usa las flechas arriba y abajo con el tirador enfocado. Doble clic la restablece. Cada vista recuerda sus alturas.

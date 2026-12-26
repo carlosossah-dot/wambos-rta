@@ -47,6 +47,13 @@ export function parseMarks(json: string | null): Mark[] {
   })
 }
 
+/** Nivel al crear la marca, con su contexto: «A las 10:20:30: −12,0 dBFS». */
+export function markOrigin(mark: Mark): string {
+  const at = mark.when === null ? (mark.band ? 'Banda al marcar' : 'Al marcar') : `A las ${mark.when}`
+  if (mark.db === null) return mark.when === null ? '' : at
+  return `${at}: ${formatDb(mark.db, mark.weighting)}`
+}
+
 /** Marcas y su lista en la página. */
 export class MarkList {
   items: Mark[]
@@ -153,8 +160,7 @@ export class MarkList {
     value.textContent = '—'
     now.append(label, value)
     this.live.set(mark.id, { label, value })
-    const at = mark.when === null ? (mark.band ? 'Banda al marcar' : 'Al marcar') : `A las ${mark.when}`
-    cell('mark-origin', mark.db === null ? (mark.when === null ? '' : at) : `${at}: ${formatDb(mark.db, mark.weighting)}`)
+    cell('mark-origin', markOrigin(mark))
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.textContent = 'Quitar'

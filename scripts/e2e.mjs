@@ -2,7 +2,7 @@
 // Con SITE=<dirección> revisa un sitio ya publicado en vez de dist/.
 // Con SHOTS=<carpeta> guarda capturas de pantalla.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { copyFile, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -481,6 +481,62 @@ scenario('tema oscuro por defecto y elección guardada', { context: { colorSchem
       assert.deepEqual(await theme(), [applied, choice])
     }
     assert.equal(await page.locator('#tone, #tone-hz').count(), 0)
+})
+/** Tamaño y colores presentes en un PNG, leído por el propio navegador. */
+const inspectPng = (page, base64) => page.evaluate(async (data) => {
+  const image = new Image()
+  image.src = `data:image/png;base64,${data}`
+  await image.decode()
+  const c = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+  const ctx = c.getContext('2d')
+  ctx.drawImage(image, 0, 0)
+  const d = ctx.getImageData(0, 0, c.width, c.height).data
+  const count = (r, g, b) => { let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 30) n++; return n }
+  return { width: c.width, height: c.height, trace: count(63, 211, 186), reference: count(255, 95, 162), bright: count(255, 250, 214) }
+}, base64)
+scenario('guardar imagen en el ordenador', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+  assert.ok(await page.locator('#save-image').isDisabled())
+  await startTone(page)
+  await page.click('#mark-dominant')
+  await page.fill('#marks input', 'Zumbido de prueba')
+  await page.waitForTimeout(500)
+  await page.click('#pause')
+  const save = async (name) => {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-image')])
+    assert.match(download.suggestedFilename(), /^espectro-\d{4}-\d\d-\d\d-\d{6}\.png$/)
+    if (shots) await copyFile(await download.path(), `${shots}/${name}.png`)
+    return inspectPng(page, await readFile(await download.path(), 'base64'))
+  }
+  const plain = await save('imagen-sin-referencia')
+  assert.ok(plain.trace > 100 && plain.reference === 0, JSON.stringify(plain))
+  await page.click('#reference-save') // en pausa coincide con la medida y la tapa
+  const both = await save('imagen-pc')
+  assert.ok(both.reference > 100 && both.bright > 20, JSON.stringify(both))
+  await page.selectOption('#view', 'spectrogram')
+  const one = await save('imagen-espectrograma')
+  assert.ok(one.reference < both.reference / 10 && one.bright > 20, JSON.stringify(one))
+  assert.equal(one.width, both.width)
+})
+scenario('compartir imagen en el móvil', { tone: true, context: { viewport: { width: 390, height: 700 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
+  await page.evaluate(() => {
+    navigator.canShare = () => true
+    navigator.share = async ({ files: [file] }) => {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      let text = ''
+      for (const b of bytes) text += String.fromCharCode(b)
+      window.shared = { name: file.name, type: file.type, active: navigator.userActivation.isActive, data: btoa(text) }
+    }
+  })
+  await startTone(page)
+  await page.locator('#mark-dominant').tap()
+  await page.locator('#save-image').tap()
+  await page.waitForFunction(() => window.shared)
+  const { data, ...file } = await page.evaluate(() => window.shared)
+  assert.match(file.name, /\.png$/)
+  assert.deepEqual([file.type, file.active], ['image/png', true])
+  const image = await inspectPng(page, data)
+  assert.ok(image.width >= 1000 && image.trace > 100, JSON.stringify(image))
+  if (shots) await writeFile(`${shots}/imagen-movil.png`, data, 'base64')
 })
 scenario('referencia en el móvil', { tone: true, context: { viewport: { width: 390, height: 700 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
   await page.selectOption('#view', 'spectrogram')

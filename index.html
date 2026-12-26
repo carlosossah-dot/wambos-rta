@@ -3,11 +3,85 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Espectro</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Analizador de espectro de audio en tiempo real para el navegador." />
+    <title>Espectro: analizador de audio en tiempo real</title>
+    <script>
+      // Antes de pintar, para que no parpadee el tema claro.
+      try { var theme = localStorage.getItem('theme') } catch (e) {}
+      if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      document.documentElement.dataset.theme = theme
+    </script>
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app"></div>
+    <header>
+      <h1>Espectro</h1>
+      <p id="status" role="status">Detenido</p>
+      <label class="theme">Tema
+        <select id="theme">
+          <option value="auto">Automático</option>
+          <option value="light">Claro</option>
+          <option value="dark">Oscuro</option>
+        </select>
+      </label>
+    </header>
+
+    <main>
+      <dl class="readouts">
+        <div>
+          <dt>Frecuencia dominante</dt>
+          <dd><span id="dominant-hz">—</span> <span id="dominant-db" class="level"></span></dd>
+        </div>
+        <div>
+          <dt>Cursor</dt>
+          <dd><span id="cursor-hz">—</span> <span id="cursor-db" class="level"></span></dd>
+        </div>
+      </dl>
+
+      <div class="plot">
+        <canvas id="plot" tabindex="0" role="slider" aria-label="Cursor de frecuencia"
+          aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
+          aria-describedby="plot-help"></canvas>
+        <p id="message">Inicia el micrófono para ver el espectro. El audio se analiza en tu navegador y no se envía ni se graba.</p>
+      </div>
+      <p id="plot-help" class="hidden">Usa las flechas para mover el cursor, Re Pág y Av Pág para saltar una octava y Escape para quitarlo.</p>
+
+      <div class="controls">
+        <div class="group">
+          <button id="mic" class="primary" type="button">Iniciar micrófono</button>
+          <button id="pause" type="button" disabled>Pausar</button>
+        </div>
+        <div class="group">
+          <button id="tone" type="button">Probar con un tono</button>
+          <label>Frecuencia
+            <span><input id="tone-hz" type="number" inputmode="numeric" min="20" max="20000" step="1" value="1000" /> Hz</span>
+          </label>
+        </div>
+        <div class="group">
+          <label>Picos
+            <select id="peak-mode">
+              <option value="fall">Con caída</option>
+              <option value="hold">Retenidos</option>
+              <option value="off">Ocultos</option>
+            </select>
+          </label>
+          <button id="peak-reset" type="button">Reiniciar picos</button>
+        </div>
+        <div class="group">
+          <label>Suavizado <output id="smoothing-value" for="smoothing">100 ms</output>
+            <input id="smoothing" type="range" min="0" max="1000" step="50" value="100" />
+          </label>
+          <label>Tamaño de FFT
+            <select id="fft-size">
+              <option value="4096">4096</option>
+              <option value="8192">8192</option>
+              <option value="16384">16384, mejor en graves</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

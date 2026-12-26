@@ -1,0 +1,26 @@
+# Espectro
+
+Analizador de espectro de audio en tiempo real (RTA) para el navegador. Analiza el micrófono en el propio equipo: no graba ni envía audio.
+
+## Desarrollo
+
+```bash
+npm install
+npm run dev      # abre http://localhost:5173
+npx vitest run   # pruebas del DSP y de la captura
+npm run build    # compila en dist/
+npm run e2e      # revisa dist/ en Edge (CHANNEL=chrome para usar Chrome)
+```
+
+Ejecuta `npm run build` antes de `npm run e2e`.
+
+## Publicar
+
+`dist/` es un sitio estático con rutas relativas: funciona en la raíz de un dominio o en una subcarpeta. Súbelo a cualquier alojamiento estático (Cloudflare Pages, Netlify, GitHub Pages) con `npm run build` como comando y `dist` como carpeta de salida. **Tiene que servirse por HTTPS**: sin él, el navegador bloquea el micrófono.
+
+## Cómo mide
+
+- Ventana Hann, avance de 1024 muestras y FFT de 4096, 8192 o 16384. A 48 kHz son 11,7, 5,9 o 2,9 Hz por bin.
+- Un seno de amplitud máxima en el centro de un bin marca 0 dBFS. Entre dos bins, la curva puede quedar hasta 1,4 dB por debajo; la lectura de frecuencia dominante corrige esa diferencia.
+- El suavizado promedia potencia. Los picos esperan 1,5 s y caen 12 dB/s, o se retienen hasta reiniciarlos.
+- El nivel es relativo al máximo digital (dBFS). El micrófono no está calibrado, así que **no sirve como sonómetro**.

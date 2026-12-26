@@ -1,0 +1,296 @@
+:root {
+  color-scheme: light;
+  --bg: #eef2f1;
+  --surface: #ffffff;
+  --text: #14211f;
+  --muted: #526460;
+  --line: #c4cfcc;
+  --accent: #0b6f60;
+  --on-accent: #ffffff;
+  --trace: #0b7a69;
+  --fill-top: rgb(11 122 105 / 0.42);
+  --fill-bottom: rgb(11 122 105 / 0.06);
+  --peak: #b4550a;
+  --grid: #d3dcda;
+  --grid-minor: #ebf0ef;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0d1413;
+  --surface: #121c1a;
+  --text: #e4edeb;
+  --muted: #94a8a3;
+  --line: #33433f;
+  --accent: #35c9b0;
+  --on-accent: #06211c;
+  --trace: #3fd3ba;
+  --fill-top: rgb(63 211 186 / 0.4);
+  --fill-bottom: rgb(63 211 186 / 0.04);
+  --peak: #f0a04b;
+  --grid: #2a3835;
+  --grid-minor: #1a2523;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.4 system-ui, sans-serif;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+
+h1 {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+#status {
+  flex: 1;
+  color: var(--muted);
+}
+
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.readouts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 48px;
+}
+
+.readouts > div {
+  min-width: 250px;
+}
+
+dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+dd {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.level {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.plot {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+#message {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(400px, calc(100% - 90px));
+  height: fit-content;
+  padding: 14px 18px;
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: center;
+  pointer-events: none;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 32px;
+}
+
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+label {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.group label > :is(select, span, input[type='range']) {
+  display: block;
+  margin-top: 3px;
+}
+
+button,
+select,
+input[type='number'] {
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+
+.theme select {
+  height: 34px;
+  margin-left: 4px;
+}
+
+input[type='number'] {
+  width: 92px;
+}
+
+input[type='range'] {
+  width: 160px;
+  height: 40px;
+  accent-color: var(--accent);
+}
+
+output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 550;
+}
+
+button:hover:enabled,
+select:hover:enabled {
+  border-color: var(--muted);
+}
+
+#mic,
+#tone {
+  min-width: 160px;
+}
+
+#pause {
+  min-width: 96px;
+}
+
+#fft-size {
+  width: 196px;
+}
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+[hidden] {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  header {
+    justify-content: space-between;
+  }
+
+  #status {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .readouts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .readouts > div {
+    min-width: 0;
+  }
+
+  dd {
+    font-size: 21px;
+  }
+
+  .level {
+    display: block;
+    min-height: 1.3em;
+    margin-left: 0;
+    font-size: 15px;
+  }
+
+  .plot {
+    min-height: 300px;
+  }
+
+  .group {
+    width: 100%;
+  }
+
+  .group > * {
+    flex: 1;
+  }
+
+  .group :is(select, input[type='range']) {
+    width: 100%;
+  }
+
+  .theme select {
+    width: auto;
+  }
+}

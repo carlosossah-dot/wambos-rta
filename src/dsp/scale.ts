@@ -1,0 +1,60 @@
+/** Rango visible del analizador. */
+export const MIN_HZ = 20
+export const MAX_HZ = 20000
+export const MIN_DB = -120
+export const MAX_DB = 0
+
+const LOG_SPAN = Math.log(MAX_HZ / MIN_HZ)
+
+/** Frecuencia → posición de 0 a 1 en el eje logarítmico. */
+export function hzToUnit(hz: number): number {
+  return Math.log(hz / MIN_HZ) / LOG_SPAN
+}
+
+export function unitToHz(unit: number): number {
+  return MIN_HZ * Math.exp(unit * LOG_SPAN)
+}
+
+/**
+ * Reparte los bins entre las columnas de píxeles. Si caen varios bins en una
+ * columna conserva el máximo; si no cae ninguno (graves), interpola en dB.
+ */
+export class ColumnMap {
+  readonly columns: number
+  readonly sampleRate: number
+  readonly fftSize: number
+  private readonly first: Uint32Array
+  private readonly end: Uint32Array
+  private readonly center: Float32Array
+
+  constructor(columns: number, sampleRate: number, fftSize: number) {
+    this.columns = columns
+    this.sampleRate = sampleRate
+    this.fftSize = fftSize
+    this.first = new Uint32Array(columns)
+    this.end = new Uint32Array(columns)
+    this.center = new Float32Array(columns)
+    const lastBin = fftSize / 2
+    const toBin = fftSize / sampleRate
+    for (let x = 0; x < columns; x++) {
+      this.first[x] = Math.min(lastBin + 1, Math.ceil(unitToHz(x / columns) * toBin))
+      this.end[x] = Math.min(lastBin + 1, Math.ceil(unitToHz((x + 1) / columns) * toBin))
+      this.center[x] = unitToHz((x + 0.5) / columns) * toBin
+    }
+  }
+
+  /** Las columnas por encima de Nyquist quedan en −Infinity. */
+  reduce(db: Float32Array, out: Float32Array): void {
+    const lastBin = this.fftSize / 2
+    for (let x = 0; x < this.columns; x++) {
+      const end = this.end[x]
+      let value = -Infinity
+      for (let k = this.first[x]; k < end; k++) if (db[k] > value) value = db[k]
+      if (value === -Infinity && this.center[x] <= lastBin) {
+        const k = Math.min(lastBin - 1, Math.floor(this.center[x]))
+        value = db[k] + (db[k + 1] - db[k]) * (this.center[x] - k)
+      }
+      out[x] = value
+    }
+  }
+}

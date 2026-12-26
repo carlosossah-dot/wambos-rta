@@ -21,6 +21,12 @@ export function formatDb(db: number, weighting: Weighting): string {
   return `${one.format(db).replace('-', '−')} ${dbUnit(weighting)}`
 }
 
+/** Diferencia de nivel con signo: «+3,2 dB». */
+export function formatDifference(db: number): string {
+  const text = one.format(Math.abs(db))
+  return `${text === '0,0' ? '' : db > 0 ? '+' : '−'}${text} dB`
+}
+
 const nominal = new Intl.NumberFormat('es', { maximumFractionDigits: 2 })
 
 /** Nombre de una banda: «31,5 Hz», «1,25 kHz». */

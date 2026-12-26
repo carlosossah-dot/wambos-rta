@@ -21,14 +21,17 @@ const shot = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.
 /** Sustituye el micrófono por un tono puro de amplitud 0,5 (−6,02 dBFS). */
 function installTone() {
   let oscillator
+  let gain
   navigator.mediaDevices.getUserMedia = async () => {
     const context = new AudioContext()
     const output = context.createMediaStreamDestination()
     oscillator = new OscillatorNode(context, { frequency: 1000 })
-    oscillator.connect(new GainNode(context, { gain: 0.5 })).connect(output)
+    gain = new GainNode(context, { gain: 0.5 })
+    oscillator.connect(gain).connect(output)
     oscillator.start()
     return output.stream
   }
+  window.setGain = (value) => gain.gain.setValueAtTime(value, 0)
   window.setTone = (hz) => oscillator.frequency.setValueAtTime(hz, 0)
 }
 const setTone = (page, hz) => page.evaluate((hz) => window.setTone(hz), hz)
@@ -193,6 +196,7 @@ scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1
     await page.keyboard.press('Home')
     await page.keyboard.press('Enter')
     assert.equal(await page.locator('#marks li').count(), 4)
+    await page.evaluate(() => scrollTo(0, 0)) // el botón de marcar pudo desplazar la página
     assert.deepEqual(await box('#spectrogram'), gram, 'añadir marcas mueve las gráficas')
     // Arrastrar mueve el cursor sin marcar.
     await page.mouse.move(plot.x + 300, plot.y + 80)
@@ -358,6 +362,62 @@ if (!process.env.SITE) scenario('actualización y exportación', { tone: true },
   assert.ok(caches.length === 1 && caches[0].endsWith('x'), `cachés: ${caches}`)
   assert.equal(await page.inputValue('#marks input'), 'Prueba')
   await own.stop()
+})
+scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280, height: 1100 } } }, async (page) => {
+  assert.ok(await page.locator('#reference-save').isDisabled())
+  await startTone(page)
+  await page.waitForTimeout(800)
+  await page.click('#reference-save')
+  assert.match(await text(page, 'reference-save'), /Promediando/)
+  await page.locator('#reference-clear').waitFor({ timeout: 10000 })
+  await page.evaluate(() => window.setGain(0.25)) // la mitad: −6,02 dB
+  await page.waitForTimeout(1500)
+  const box = await page.locator('#plot').boundingBox()
+  const x = box.x + 42 + (Math.log(50) / Math.log(1000)) * (box.width - 56)
+  const difference = async () => {
+    await page.mouse.move(5, 5)
+    await page.mouse.move(x, box.y + 100)
+    return number((await text(page, 'cursor-db')).match(/\((.*) vs\. referencia\)/)?.[1] ?? '')
+  }
+  // Píxeles del color de la referencia, para saber si está dibujada.
+  const drawn = () => page.locator('#plot').evaluate((c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+    let count = 0
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 125) + Math.abs(d[i + 1] - 180) + Math.abs(d[i + 2] - 255) < 30) count++
+    return count
+  })
+  for (const mode of ['fft', 'bands']) {
+    await page.selectOption('#spectrum-mode', mode)
+    for (const w of ['Z', 'A']) {
+      await page.selectOption('#weighting', w)
+      const d = await difference()
+      assert.ok(Math.abs(d + 6.02) < 0.2, `${mode} ${w}: ${d}`)
+    }
+    assert.ok(await drawn() > 100, `falta la referencia en ${mode}`)
+    await shotFull(page, `referencia-${mode}`)
+  }
+  await page.click('#reference-toggle')
+  await page.waitForTimeout(100)
+  assert.equal(await drawn(), 0, 'debe ocultarse')
+  assert.doesNotMatch(await text(page, 'cursor-db'), /referencia/)
+  // Se conserva al recargar y se ve sin capturar.
+  await page.reload()
+  await page.waitForTimeout(200)
+  assert.ok(await drawn() > 100, 'debe conservarse al recargar')
+  await page.selectOption('#spectrum-mode', 'fft')
+  await page.selectOption('#fft-size', '16384')
+  assert.match(await text(page, 'reference-info'), /Se midió con FFT de 4096/)
+  // En pausa se guarda al momento lo que se ve.
+  await startTone(page)
+  await page.click('#pause')
+  await page.click('#reference-save')
+  assert.doesNotMatch(await text(page, 'reference-info'), /Se midió/)
+  assert.ok(Math.abs(await difference()) < 0.3)
+  await page.click('#reference-clear')
+  await page.waitForTimeout(100)
+  assert.equal(await drawn(), 0)
+  await page.reload()
+  assert.ok(await page.locator('#reference-clear').isHidden())
 })
 scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const height = (id) => page.locator(id).evaluate((e) => e.offsetHeight)

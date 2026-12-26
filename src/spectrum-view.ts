@@ -4,11 +4,17 @@ import { weightingDb, type Weighting } from './dsp/weighting'
 import type { SpectrumPipeline } from './dsp/pipeline'
 import type { Mark } from './marks'
 import { dbUnit } from './format'
+import { resampleCurve, type Reference } from './reference'
 import { X_LABELS, drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
 
 /** Dibuja en píxeles físicos. La rejilla se guarda aparte y solo se rehace al cambiar tamaño o tema. */
 export class SpectrumView {
   cursorHz: number | null = null
+  /** Barras de 1/3 de octava en vez de curva; vale también sin captura. */
+  bandMode = false
+  private reference: Reference | null = null
+  /** Referencia ya ponderada, por columna de píxeles. */
+  private referenceLine = new Float32Array(1)
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly grid = document.createElement('canvas')
@@ -20,7 +26,7 @@ export class SpectrumView {
   /** Corrección en dB por columna de píxeles y por banda. */
   private columnWeights = new Float32Array(1)
   private readonly bandWeights = new Float32Array(BAND_COUNT)
-  private colors = { trace: '', peak: '', cursor: '', mark: '', onMark: '', font: '' }
+  private colors = { trace: '', peak: '', cursor: '', reference: '', outline: '', mark: '', onMark: '', font: '' }
   private fill: CanvasGradient | string = ''
 
   constructor(canvas: HTMLCanvasElement, onResize: () => void) {
@@ -39,11 +45,23 @@ export class SpectrumView {
     this.refreshTheme() // la unidad del eje cambia
   }
 
+  setReference(reference: Reference | null): void {
+    this.reference = reference
+    this.updateReferenceLine()
+  }
+
+  private updateReferenceLine(): void {
+    const { reference, columnWeights } = this
+    if (!reference) return
+    this.referenceLine = resampleCurve(reference.curve, this.area.width).map((db, x) => db + columnWeights[x])
+  }
+
   private updateColumnWeights(): void {
     const { width } = this.area
     this.columnWeights = Float32Array.from({ length: width }, (_, x) =>
       weightingDb(this.weighting, unitToHz((x + 0.5) / width)),
     )
+    this.updateReferenceLine()
   }
 
   private reduce(map: ColumnMap, db: Float32Array, out: Float32Array): void {
@@ -96,6 +114,7 @@ export class SpectrumView {
     } else {
       this.map = null
     }
+    if (this.reference) this.drawReference(this.reference)
     this.drawMarks(marks)
     if (!bands) this.drawCursor()
   }
@@ -104,7 +123,7 @@ export class SpectrumView {
   refreshTheme(): void {
     const style = getComputedStyle(this.canvas)
     const color = (name: string) => style.getPropertyValue(name).trim()
-    this.colors = { trace: color('--trace'), peak: color('--peak'), cursor: color('--text'), mark: color('--mark'), onMark: color('--on-mark'), font: style.fontFamily }
+    this.colors = { trace: color('--trace'), peak: color('--peak'), cursor: color('--text'), reference: color('--reference'), outline: color('--surface'), mark: color('--mark'), onMark: color('--on-mark'), font: style.fontFamily }
     const gradient = this.ctx.createLinearGradient(0, this.area.top, 0, this.area.top + this.area.height)
     gradient.addColorStop(0, color('--fill-top'))
     gradient.addColorStop(1, color('--fill-bottom'))
@@ -146,12 +165,40 @@ export class SpectrumView {
     }
   }
 
+  private bandEdge(hz: number): number {
+    return Math.round(this.area.left + Math.min(1, Math.max(0, hzToUnit(hz))) * this.area.width)
+  }
+
+  private drawReference(reference: Reference): void {
+    const { ctx, colors } = this
+    const { ratio } = this.area
+    if (!this.bandMode) {
+      this.trace(this.referenceLine, false)
+      ctx.strokeStyle = colors.reference
+      ctx.lineWidth = 1.5 * ratio
+      ctx.stroke()
+      return
+    }
+    for (let b = 0; b < BAND_COUNT; b++) {
+      const level = reference.bands[b] + this.bandWeights[b]
+      if (level <= MIN_DB) continue
+      const x = this.bandEdge(bandLow(b))
+      const y = this.y(level) - 1.5 * ratio
+      const width = this.bandEdge(bandHigh(b)) - x
+      // El borde la separa de barras y picos de luminosidad parecida.
+      ctx.fillStyle = colors.outline
+      ctx.fillRect(x, y - ratio, width, 5 * ratio)
+      ctx.fillStyle = colors.reference
+      ctx.fillRect(x, y, width, 3 * ratio)
+    }
+  }
+
   private drawBands(bands: ThirdOctaveBands, showPeaks: boolean): void {
     const { ctx, colors } = this
-    const { left, top, width, height, ratio } = this.area
+    const { top, height, ratio } = this.area
     const floor = top + height
     const selected = this.cursorHz === null ? -1 : bandAt(this.cursorHz)
-    const edge = (hz: number) => Math.round(left + Math.min(1, Math.max(0, hzToUnit(hz))) * width)
+    const edge = (hz: number) => this.bandEdge(hz)
     const gap = Math.max(1, Math.round(ratio))
     for (let b = 0; b < BAND_COUNT; b++) {
       const x = edge(bandLow(b)) + gap

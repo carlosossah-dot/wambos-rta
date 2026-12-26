@@ -6,13 +6,14 @@ import { SpectrogramHistory } from './dsp/history'
 import { SpectrumPipeline } from './dsp/pipeline'
 import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
 import { binWeights, isWeighting, weightingDb, type Weighting } from './dsp/weighting'
-import { formatBand, formatDb, formatExactHz, formatHz, formatSeconds } from './format'
+import { formatBand, formatDb, formatDifference, formatExactHz, formatHz, formatSeconds } from './format'
 import { MarkList, type Mark } from './marks'
 import { PlotResizer } from './resizer'
 import { loadNumber, saveNumber } from './settings'
 import { marksToCsv, saveCsv } from './export'
 import { setupPwa } from './pwa'
 import { keepAwake } from './wake-lock'
+import { ReferenceRecorder, curveAt, parseReference, serializeReference, type Reference } from './reference'
 import { SpectrogramView } from './spectrogram-view'
 import { SpectrumView } from './spectrum-view'
 
@@ -35,6 +36,10 @@ const ui = {
   autoColor: byId<HTMLButtonElement>('auto-color'),
   marks: byId('marks'),
   marksHelp: byId('marks-help'),
+  referenceSave: byId<HTMLButtonElement>('reference-save'),
+  referenceToggle: byId<HTMLButtonElement>('reference-toggle'),
+  referenceClear: byId<HTMLButtonElement>('reference-clear'),
+  referenceInfo: byId('reference-info'),
   marksExport: byId<HTMLButtonElement>('marks-export'),
   marksClear: byId<HTMLButtonElement>('marks-clear'),
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
@@ -73,7 +78,13 @@ let weighting: Weighting = 'Z'
 let weights: Float32Array = new Float32Array(1)
 let history: SpectrogramHistory | null = null
 let bands: ThirdOctaveBands | null = null
+const REFERENCE_SECONDS = 3
+let reference: Reference | null = null
+let referenceVisible = true
+let recorder: ReferenceRecorder | null = null
+let recordedSeconds = 0
 let historyMap: ColumnMap | null = null
+const curveRow = new Float32Array(HISTORY_COLUMNS)
 const historyRow = new Float32Array(HISTORY_COLUMNS)
 
 // --- Dibujo: un cuadro solo cuando hay algo nuevo ---
@@ -98,6 +109,7 @@ function draw(now: number): void {
 const bandMode = () => ui.spectrumMode.value === 'bands'
 
 function drawSpectrum(): void {
+  view.bandMode = bandMode()
   view.draw(pipeline, bandMode() ? bands : null, ui.peakMode.value !== 'off', marks.items)
 }
 
@@ -161,7 +173,10 @@ function cursorLevel(): number | null {
 function cursorDetail(): string {
   const level = cursorLevel()
   if (level === null) return ''
-  if (spectrogram.cursorDepth === null) return formatDb(level, weighting)
+  if (spectrogram.cursorDepth === null) {
+    const difference = referenceDifference(view.cursorHz!)
+    return formatDb(level, weighting) + (difference === null ? '' : ` (${formatDifference(difference)} vs. referencia)`)
+  }
   return `${formatDb(level, weighting)}, hace ${formatSeconds(spectrogram.secondsAgo(spectrogram.cursorDepth))}`
 }
 
@@ -178,6 +193,7 @@ const marks = new MarkList(ui.marks, () => {
 // --- Audio ---
 
 function createPipeline(sampleRate: number): void {
+  cancelRecording()
   pipeline = new SpectrumPipeline({
     fftSize: Number(ui.fftSize.value),
     hop: BLOCK_SIZE,
@@ -196,6 +212,7 @@ function peakFall(): number {
 const engine = new AudioEngine(
   (next) => {
     state = next
+    cancelRecording()
     paused = false
     marks.detachRows()
     if (next.kind === 'running') {
@@ -220,6 +237,7 @@ const engine = new AudioEngine(
     if (pipeline.spectra !== before && history && historyMap) {
       historyMap.reduce(pipeline.instant, historyRow)
       history.push(historyRow, Date.now())
+      recordReference()
     }
     requestDraw()
   },
@@ -256,6 +274,7 @@ function renderState(): void {
   ui.pause.textContent = paused ? 'Reanudar' : 'Pausar'
   // Cambiar la FFT exige audio nuevo y borraría la gráfica congelada.
   ui.fftSize.disabled = paused
+  renderReference()
   ui.autoColor.disabled = state.kind !== 'running'
   ui.message.hidden = state.kind === 'running'
   ui.message.textContent =
@@ -272,6 +291,7 @@ ui.mic.addEventListener('click', () => {
 })
 ui.pause.addEventListener('click', () => {
   paused = !paused
+  cancelRecording()
   if (!paused) pipeline?.discardPending()
   renderState()
 })
@@ -301,6 +321,7 @@ ui.smoothing.addEventListener('input', () => {
 })
 ui.fftSize.addEventListener('change', () => {
   if (pipeline) createPipeline(pipeline.sampleRate)
+  renderReference()
 })
 
 function applyWeighting(): void {
@@ -320,6 +341,7 @@ applyWeighting()
 ui.spectrumMode.selectedIndex = loadNumber('spectrum-mode', 0, 1) ?? 0
 ui.spectrumMode.addEventListener('change', () => {
   saveNumber('spectrum-mode', ui.spectrumMode.selectedIndex)
+  renderReference()
   setCursor(null)
 })
 ui.duration.addEventListener('change', () => {
@@ -455,6 +477,117 @@ for (const canvas of [ui.canvas, ui.spectrogram]) {
 function pointHz(canvas: HTMLCanvasElement, x: number): number {
   return canvas === ui.canvas ? view.xToHz(x) : spectrogram.xToHz(x)
 }
+
+// --- Referencia ---
+
+function storedReference(): Reference | null {
+  try {
+    return parseReference(localStorage.getItem('reference'), HISTORY_COLUMNS)
+  } catch {
+    return null // almacenamiento bloqueado
+  }
+}
+
+function setReference(next: Reference | null): void {
+  reference = next
+  referenceVisible = true
+  try {
+    if (next) localStorage.setItem('reference', serializeReference(next))
+    else localStorage.removeItem('reference')
+  } catch {
+    // Sin almacenamiento, dura hasta recargar.
+  }
+  showReference()
+}
+
+function showReference(): void {
+  view.setReference(referenceVisible ? reference : null)
+  renderReference()
+  refreshNow()
+}
+
+/**
+ * Lo que sube o baja la medida actual respecto a la referencia visible. En la
+ * curva se comparan las dos en las mismas columnas: con resoluciones distintas,
+ * un pico estrecho daría una diferencia falsa.
+ */
+function referenceDifference(hz: number): number | null {
+  if (!reference || !referenceVisible || !pipeline?.hasData || !bands || !historyMap) return null
+  let difference: number
+  if (bandMode()) difference = bands.level[bandAt(hz)] - reference.bands[bandAt(hz)]
+  else {
+    historyMap.reduce(pipeline.level, curveRow)
+    difference = curveAt(curveRow, hz) - curveAt(reference.curve, hz)
+  }
+  return Number.isFinite(difference) ? difference : null
+}
+
+/** Añade a la referencia lo que se está dibujando ahora. */
+function addToRecording(): void {
+  if (!recorder || !pipeline?.hasData || !historyMap || !bands) return
+  historyMap.reduce(pipeline.level, curveRow)
+  recorder.add(curveRow, bands.level)
+}
+
+function recordReference(): void {
+  if (!recorder || !pipeline) return
+  addToRecording()
+  recordedSeconds += BLOCK_SIZE / pipeline.sampleRate
+  if (recordedSeconds >= REFERENCE_SECONDS) finishRecording()
+}
+
+function finishRecording(): void {
+  if (!recorder || !pipeline) return
+  const done = recorder.finish(pipeline.fftSize, Date.now())
+  recorder = null
+  setReference(done)
+}
+
+function cancelRecording(): void {
+  if (!recorder) return
+  recorder = null
+  renderReference()
+}
+
+function renderReference(): void {
+  ui.referenceSave.disabled = state.kind !== 'running' || recorder !== null
+  ui.referenceSave.textContent = recorder ? 'Promediando 3 s…' : reference ? 'Sustituir referencia' : 'Guardar referencia'
+  ui.referenceToggle.hidden = ui.referenceClear.hidden = reference === null
+  ui.referenceToggle.textContent = referenceVisible ? 'Ocultar' : 'Mostrar'
+  ui.referenceInfo.classList.toggle('visible', reference !== null && referenceVisible)
+  if (!reference) {
+    ui.referenceInfo.textContent = 'Guarda la medida actual para compararla con las siguientes, por ejemplo antes y después de ecualizar.'
+    return
+  }
+  const when = new Date(reference.time).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })
+  const size = Number(ui.fftSize.value)
+  const mismatch =
+    size !== reference.fftSize && !bandMode()
+      ? ` Se midió con FFT de ${reference.fftSize}; usa ese tamaño para que las curvas sean comparables.`
+      : ''
+  ui.referenceInfo.textContent = `Medida del ${when}.${mismatch}`
+}
+
+ui.referenceSave.addEventListener('click', () => {
+  if (!pipeline?.hasData) return
+  recorder = new ReferenceRecorder(HISTORY_COLUMNS)
+  recordedSeconds = 0
+  if (paused) {
+    // Congelada no hay nada que promediar: se guarda lo que se ve.
+    addToRecording()
+    finishRecording()
+  } else renderReference()
+})
+ui.referenceToggle.addEventListener('click', () => {
+  referenceVisible = !referenceVisible
+  showReference()
+})
+ui.referenceClear.addEventListener('click', () => {
+  setReference(null)
+  ui.referenceSave.focus()
+})
+reference = storedReference()
+showReference()
 
 // --- Marcas ---
 

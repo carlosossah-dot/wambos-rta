@@ -21,7 +21,7 @@
   <body>
     <header>
       <h1>Espectro</h1>
-      <p id="status" role="status">Detenido</p>
+      <p id="status" role="status">Detenido. Inicia el micrófono para medir.</p>
       <label class="theme">Tema
         <select id="theme">
           <option value="dark">Oscuro</option>
@@ -56,7 +56,6 @@
         <canvas id="plot" tabindex="0" role="slider" aria-label="Cursor de frecuencia"
           aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
           aria-describedby="plot-help"></canvas>
-        <p id="message">Inicia el micrófono para ver el espectro. El audio se analiza en tu navegador y no se envía ni se graba.</p>
         <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura del espectro"
           title="Arrastra para cambiar la altura. Doble clic para restablecerla."></div>
       </div>
@@ -161,6 +160,7 @@
       <button id="install" type="button" hidden>Instalar app</button>
       <p id="install-ios" hidden>Para instalarla, toca Compartir y después «Añadir a pantalla de inicio».</p>
       <p id="offline-ready" hidden>Lista para usarse sin conexión.</p>
+      <p>El audio se analiza en tu dispositivo: no se envía ni se graba.</p>
       <p id="version"></p>
     </footer>
     <script type="module" src="/src/main.ts"></script>

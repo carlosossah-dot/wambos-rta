@@ -127,11 +127,11 @@ scenario('micrófono simulado', { args: FAKE_MIC, context: { permissions: ['micr
     await page.waitForTimeout(1200)
     await shot(page, 'mic-oscuro')
     await page.click('#mic')
-    assert.equal(await text(page, 'status'), 'Detenido')
+    assert.match(await text(page, 'status'), /^Detenido/)
 })
 scenario('permiso denegado, y la app sigue funcionando', { args: [...FAKE_MIC, '--deny-permission-prompts'] }, async (page) => {
     await page.click('#mic')
-    await page.waitForFunction(() => document.querySelector('#message').textContent.includes('no tiene permiso'))
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('no tiene permiso'))
     await shot(page, 'denegado')
     await page.evaluate(installTone)
     await page.click('#mic')
@@ -145,13 +145,13 @@ scenario('micrófono desconectado y sin micrófono', { args: FAKE_MIC, context: 
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Micrófono a'))
     await page.evaluate(() => window.stream.getTracks()[0].dispatchEvent(new Event('ended')))
-    assert.match(await text(page, 'message'), /Se perdió la conexión/)
+    assert.match(await text(page, 'status'), /Se perdió la conexión/)
     assert.equal(await page.evaluate(() => window.stream.getTracks()[0].readyState), 'ended', 'micrófono sin liberar')
     await page.evaluate(() => {
       navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotFoundError') }
     })
     await page.click('#mic')
-    await page.waitForFunction(() => document.querySelector('#message').textContent.includes('ningún micrófono'))
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('ningún micrófono'))
 })
 scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const box = async (id) => page.locator(id).boundingBox()
@@ -425,6 +425,16 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   assert.ok(await drawn() > 100 && await drawn(116, 170, 255) > 100, 'deben conservarse al recargar')
   assert.equal(await page.locator('#references [type=text]').first().inputValue(), 'Sin ecualizar')
   assert.equal(await page.locator('#references .compare').first().getAttribute('aria-pressed'), 'true')
+  // Detenida, nada tapa las referencias ni mueve las gráficas.
+  const covering = () => page.locator('#plot').evaluate((c) => {
+    const b = c.getBoundingClientRect()
+    return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === c && b.y + scrollY
+  })
+  const stopped = await covering()
+  assert.ok(stopped, 'hay algo encima de la gráfica')
+  await startTone(page)
+  assert.equal(await covering(), stopped, 'iniciar no debe mover la gráfica')
+  await page.click('#mic')
   await page.selectOption('#fft-size', '16384')
   assert.match(await text(page, 'reference-info'), /«Sin ecualizar» se midió con FFT de 4096/)
 
@@ -574,6 +584,14 @@ scenario('compartir imagen en el móvil', { tone: true, context: { viewport: { w
 })
 scenario('referencia en el móvil', { tone: true, context: { viewport: { width: 390, height: 700 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
   await page.selectOption('#view', 'spectrogram')
+  await startTone(page)
+  // En el móvil, iniciar y detener tampoco mueve las gráficas.
+  const top = () => page.locator('#spectrogram').evaluate((c) => Math.round(c.getBoundingClientRect().y + scrollY))
+  const running = await top()
+  await page.locator('#mic').tap()
+  assert.match(await text(page, 'status'), /^Detenido/)
+  assert.equal(await top(), running)
+  await shotFull(page, 'detenido-movil')
   await startTone(page)
   await page.locator('#reference-save').tap()
   await page.locator('#references li').waitFor({ timeout: 10000 })

@@ -10,6 +10,7 @@
   --trace: #0b7a69;
   --fill-top: rgb(11 122 105 / 0.42);
   --fill-bottom: rgb(11 122 105 / 0.06);
+  --error: #b3261e;
   --peak: #b4550a;
   --ref-0: #c4125f;
   --ref-1: #1f5fd0;
@@ -35,6 +36,7 @@
   --trace: #3fd3ba;
   --fill-top: rgb(63 211 186 / 0.4);
   --fill-bottom: rgb(63 211 186 / 0.04);
+  --error: #ff9d92;
   --peak: #f0a04b;
   --ref-0: #ff5fa2;
   --ref-1: #74aaff;
@@ -79,6 +81,11 @@ h1 {
 #status {
   flex: 1;
   color: var(--muted);
+}
+
+#status.error {
+  color: var(--error);
+  font-weight: 550;
 }
 
 main {
@@ -162,19 +169,6 @@ canvas {
   border-radius: 7px;
   cursor: crosshair;
   touch-action: pan-y;
-}
-
-#message {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: min(400px, calc(100% - 90px));
-  height: fit-content;
-  padding: 14px 18px;
-  border-radius: 8px;
-  background: var(--surface);
-  text-align: center;
-  pointer-events: none;
 }
 
 .resizer {

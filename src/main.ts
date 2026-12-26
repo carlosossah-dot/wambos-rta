@@ -22,7 +22,6 @@ import { SpectrumView } from './spectrum-view'
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const ui = {
   status: byId('status'),
-  message: byId('message'),
   canvas: byId<HTMLCanvasElement>('plot'),
   spectrogram: byId<HTMLCanvasElement>('spectrogram'),
   spectrumBox: byId('spectrum-box'),
@@ -70,7 +69,6 @@ const READOUT_INTERVAL_MS = 120
 /** Columnas de frecuencia que guarda el espectrograma, sea cual sea el ancho de la ventana. */
 const HISTORY_COLUMNS = 1200
 const HISTORY_SECONDS = 60
-const IDLE_MESSAGE = ui.message.textContent
 
 let state: EngineState = { kind: 'idle' }
 let pipeline: SpectrumPipeline | null = null
@@ -249,11 +247,11 @@ const engine = new AudioEngine(
 function statusText(): string {
   switch (state.kind) {
     case 'idle':
-      return 'Detenido'
+      return 'Detenido. Inicia el micrófono para medir.'
     case 'starting':
-      return 'Esperando el micrófono…'
+      return 'Permite el uso del micrófono si el navegador lo pide.'
     case 'error':
-      return 'No se pudo capturar audio'
+      return ERROR_TEXT[state.code]
     case 'running': {
       if (paused) return 'En pausa'
       const rate = `${(state.sampleRate / 1000).toLocaleString('es')} kHz`
@@ -272,6 +270,7 @@ function isActive(): boolean {
 function renderState(): void {
   keepAwake(state.kind === 'running' && !paused)
   ui.status.textContent = statusText()
+  ui.status.classList.toggle('error', state.kind === 'error')
   ui.mic.textContent = isActive() ? 'Detener micrófono' : 'Iniciar micrófono'
   ui.pause.disabled = state.kind !== 'running'
   ui.pause.textContent = paused ? 'Reanudar' : 'Pausar'
@@ -279,13 +278,6 @@ function renderState(): void {
   ui.fftSize.disabled = paused
   renderReference()
   ui.autoColor.disabled = state.kind !== 'running'
-  ui.message.hidden = state.kind === 'running'
-  ui.message.textContent =
-    state.kind === 'error'
-      ? ERROR_TEXT[state.code]
-      : state.kind === 'starting'
-        ? 'Permite el uso del micrófono cuando el navegador lo pida.'
-        : IDLE_MESSAGE
 }
 
 ui.mic.addEventListener('click', () => {
@@ -402,7 +394,6 @@ ui.view.addEventListener('change', () => {
   const choice = ui.view.value
   ui.spectrumBox.hidden = choice === 'spectrogram'
   ui.spectrogramBox.hidden = ui.spectrogramControls.hidden = choice === 'spectrum'
-  ;(ui.spectrumBox.hidden ? ui.spectrogramBox : ui.spectrumBox).append(ui.message)
   applyHeights()
   setCursor(null)
 })

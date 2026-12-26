@@ -1,3 +1,5 @@
+import type { Weighting } from './dsp/weighting'
+
 const one = new Intl.NumberFormat('es', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const two = new Intl.NumberFormat('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -10,9 +12,13 @@ export function formatExactHz(hz: number): string {
   return `${one.format(hz)} Hz`
 }
 
-export function formatDb(db: number): string {
-  if (db <= -199) return 'sin señal'
-  return `${one.format(db).replace('-', '−')} dBFS`
+export function dbUnit(weighting: Weighting): string {
+  return weighting === 'Z' ? 'dBFS' : `dBFS(${weighting})`
+}
+
+export function formatDb(db: number, weighting: Weighting): string {
+  if (db <= -190) return 'sin señal'
+  return `${one.format(db).replace('-', '−')} ${dbUnit(weighting)}`
 }
 
 const nominal = new Intl.NumberFormat('es', { maximumFractionDigits: 2 })

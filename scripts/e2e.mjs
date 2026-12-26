@@ -245,6 +245,41 @@ scenario('bandas de 1/3 de octava y etiqueta fija', { tone: true, context: { vie
     await page.reload()
     assert.equal(await page.inputValue('#spectrum-mode'), 'bands')
 })
+scenario('ponderaciones A, C y Z', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
+  await startTone(page)
+  await setTone(page, 100)
+  await page.waitForTimeout(2500)
+  await page.click('#pause') // también debe funcionar en pausa
+  const box = await page.locator('#plot').boundingBox()
+  const x = 42 + (Math.log(100 / 20) / Math.log(1000)) * (box.width - 56)
+  const image = (id) => page.locator(id).evaluate((c) => c.toDataURL())
+  const images = new Set()
+  for (const [w, expected, unit] of [['A', -25.2, 'dBFS(A)'], ['C', -6.3, 'dBFS(C)'], ['Z', -6.0, 'dBFS']]) {
+    await page.selectOption('#weighting', w)
+    await page.waitForTimeout(200)
+    for (const id of ['total', 'dominant-db']) {
+      const shown = await text(page, id)
+      assert.ok(shown.endsWith(` ${unit}`) && Math.abs(number(shown) - expected) < 0.25, `${w} ${id}: ${shown}`)
+    }
+    images.add(await image('#plot')).add(await image('#spectrogram'))
+    await page.selectOption('#spectrum-mode', 'bands')
+    await page.mouse.move(box.x + x, box.y + 100)
+    const band = await text(page, 'cursor-db')
+    assert.ok(band.endsWith(` ${unit}`) && Math.abs(number(band) - expected) < 0.4, `banda ${w}: ${band}`)
+    await page.selectOption('#spectrum-mode', 'fft')
+  }
+  assert.equal(images.size, 6, 'las gráficas deben cambiar con cada ponderación')
+  await page.selectOption('#weighting', 'A')
+  await page.waitForTimeout(200)
+  await page.click('#mark-dominant')  // la curva puede quedar hasta 1,4 dB por debajo entre dos bins
+  await page.selectOption('#weighting', 'C')
+  await page.waitForTimeout(200)
+  assert.match(await page.locator('#marks li').innerText(), /Ahora −[67],\d dBFS\(C\)[^]*Al marcar: −25,\d dBFS\(A\)/)
+  await shotFull(page, 'ponderacion')
+  await page.reload()
+  assert.equal(await page.inputValue('#weighting'), 'C')
+  assert.match(await page.locator('#marks li').innerText(), /Al marcar: −25,\d dBFS\(A\)/)
+})
 scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const height = (id) => page.locator(id).evaluate((e) => e.offsetHeight)
     const drag = async (id, dy) => {

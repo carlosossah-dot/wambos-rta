@@ -1,4 +1,5 @@
 import { MAX_HZ, MIN_HZ } from './dsp/scale'
+import { isWeighting, type Weighting } from './dsp/weighting'
 import { formatDb, formatHz } from './format'
 
 export interface Mark {
@@ -9,6 +10,8 @@ export interface Mark {
   db: number | null
   /** El nivel es el de una banda de 1/3 de octava, no el de la FFT. */
   band: boolean
+  /** Ponderación que tenía ese nivel. */
+  weighting: Weighting
   /** Hora del sonido marcado en el espectrograma; null si solo marca una frecuencia. */
   when: string | null
   /** Fila del espectrograma actual; null si esa captura ya terminó. */
@@ -37,6 +40,7 @@ export function parseMarks(json: string | null): Mark[] {
       name: typeof m.name === 'string' ? m.name : '',
       db: typeof m.db === 'number' ? m.db : null,
       band: m.band === true,
+      weighting: isWeighting(m.weighting) ? m.weighting : 'Z',
       when: typeof m.when === 'string' ? m.when : null,
       row: null,
     }]
@@ -88,12 +92,12 @@ export class MarkList {
     this.list.querySelector<HTMLInputElement>(`[data-id="${mark.id}"] input`)?.focus()
   }
 
-  updateLevels(label: string, levelAt: (hz: number) => number | null): void {
+  updateLevels(label: string, weighting: Weighting, levelAt: (hz: number) => number | null): void {
     for (const mark of this.items) {
       const level = levelAt(mark.hz)
       const live = this.live.get(mark.id)!
       if (live.label.data !== label) live.label.data = label
-      live.value.textContent = level === null ? '—' : formatDb(level)
+      live.value.textContent = level === null ? '—' : formatDb(level, weighting)
     }
   }
 
@@ -150,7 +154,7 @@ export class MarkList {
     now.append(label, value)
     this.live.set(mark.id, { label, value })
     const at = mark.when === null ? (mark.band ? 'Banda al marcar' : 'Al marcar') : `A las ${mark.when}`
-    cell('mark-origin', mark.db === null ? (mark.when === null ? '' : at) : `${at}: ${formatDb(mark.db)}`)
+    cell('mark-origin', mark.db === null ? (mark.when === null ? '' : at) : `${at}: ${formatDb(mark.db, mark.weighting)}`)
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.textContent = 'Quitar'

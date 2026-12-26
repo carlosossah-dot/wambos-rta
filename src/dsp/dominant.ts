@@ -24,6 +24,8 @@ export function findDominant(
   fftSize: number,
   thresholdDb: number,
   out: Dominant,
+  /** Ponderación por bin en dB: decide qué pico gana y se suma a su nivel. */
+  weights?: Float32Array,
 ): boolean {
   const binHz = sampleRate / fftSize
   const first = Math.max(1, Math.ceil(MIN_HZ / binHz))
@@ -32,9 +34,10 @@ export function findDominant(
   let highest = thresholdDb
   for (let k = first; k <= last; k++) {
     // Solo máximos locales: la falda de un ruido por debajo de 20 Hz no es un tono.
-    if (db[k] > highest && db[k] >= db[k - 1] && db[k] >= db[k + 1]) {
+    const value = weights ? db[k] + weights[k] : db[k]
+    if (value > highest && db[k] >= db[k - 1] && db[k] >= db[k + 1]) {
       best = k
-      highest = db[k]
+      highest = value
     }
   }
   if (best === -1) return false
@@ -46,5 +49,10 @@ export function findDominant(
   const offset = curve < 0 ? (0.5 * (left - right)) / curve : 0
   out.hz = (best + offset) * binHz
   out.db = mid - hannLobeDb(offset)
+  if (weights) {
+    // En graves la curva cambia casi 1 dB entre bins: se interpola en la frecuencia medida.
+    const next = offset < 0 ? best - 1 : best + 1
+    out.db += weights[best] + (weights[next] - weights[best]) * Math.abs(offset)
+  }
   return true
 }

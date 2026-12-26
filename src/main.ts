@@ -5,6 +5,7 @@ import { findDominant } from './dsp/dominant'
 import { SpectrogramHistory } from './dsp/history'
 import { SpectrumPipeline } from './dsp/pipeline'
 import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
+import { binWeights, isWeighting, weightingDb, type Weighting } from './dsp/weighting'
 import { formatBand, formatDb, formatExactHz, formatHz, formatSeconds } from './format'
 import { MarkList, type Mark } from './marks'
 import { PlotResizer } from './resizer'
@@ -35,6 +36,8 @@ const ui = {
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
   mic: byId<HTMLButtonElement>('mic'),
   pause: byId<HTMLButtonElement>('pause'),
+  total: byId('total'),
+  weighting: byId<HTMLSelectElement>('weighting'),
   spectrumMode: byId<HTMLSelectElement>('spectrum-mode'),
   peakMode: byId<HTMLSelectElement>('peak-mode'),
   peakReset: byId<HTMLButtonElement>('peak-reset'),
@@ -61,6 +64,9 @@ const IDLE_MESSAGE = ui.message.textContent
 let state: EngineState = { kind: 'idle' }
 let pipeline: SpectrumPipeline | null = null
 let paused = false
+let weighting: Weighting = 'Z'
+/** Ponderación por bin de la FFT actual. */
+let weights: Float32Array = new Float32Array(1)
 let history: SpectrogramHistory | null = null
 let bands: ThirdOctaveBands | null = null
 let historyMap: ColumnMap | null = null
@@ -105,25 +111,29 @@ function refreshNow(): void {
 function updateReadouts(): void {
   const found =
     pipeline?.hasData &&
-    findDominant(pipeline.level, pipeline.sampleRate, pipeline.fftSize, DOMINANT_THRESHOLD_DB, dominant)
+    findDominant(pipeline.level, pipeline.sampleRate, pipeline.fftSize, DOMINANT_THRESHOLD_DB, dominant, weights)
   ui.dominantHz.textContent = found ? formatExactHz(dominant.hz) : '—'
-  ui.dominantDb.textContent = found ? formatDb(dominant.db) : ''
+  ui.dominantDb.textContent = found ? formatDb(dominant.db, weighting) : ''
 
+  ui.total.textContent = pipeline?.hasData ? formatDb(pipeline.totalDb(weights), weighting) : '—'
   ui.markDominant.disabled = !found
 
   const hz = view.cursorHz
   ui.cursorHz.textContent = hz === null ? '—' : cursorName(hz)
   ui.cursorDb.textContent = cursorDetail()
-  marks.updateLevels(bandMode() ? 'Banda ahora ' : 'Ahora ', (markHz) =>
-    bandMode()
-      ? bandLevel(markHz)
-      : pipeline?.hasData ? levelAt(pipeline.level, markHz, pipeline.sampleRate, pipeline.fftSize) : null,
-  )
+  marks.updateLevels(bandMode() ? 'Banda ahora ' : 'Ahora ', weighting, (hz) => (bandMode() ? bandLevel(hz) : pointLevel(hz)))
+}
+
+function pointLevel(hz: number): number | null {
+  if (!pipeline?.hasData) return null
+  const level = levelAt(pipeline.level, hz, pipeline.sampleRate, pipeline.fftSize)
+  return level === null ? null : level + weightingDb(weighting, hz)
 }
 
 function bandLevel(hz: number): number | null {
-  const level = bands?.hasData ? bands.level[bandAt(hz)] : -Infinity
-  return level === -Infinity ? null : level
+  const band = bandAt(hz)
+  const level = bands?.hasData ? bands.level[band] : -Infinity
+  return level === -Infinity ? null : level + weightingDb(weighting, bandCenter(band))
 }
 
 /** El cursor señala una banda entera, no una frecuencia. */
@@ -147,8 +157,8 @@ function cursorLevel(): number | null {
 function cursorDetail(): string {
   const level = cursorLevel()
   if (level === null) return ''
-  if (spectrogram.cursorDepth === null) return formatDb(level)
-  return `${formatDb(level)}, hace ${formatSeconds(spectrogram.secondsAgo(spectrogram.cursorDepth))}`
+  if (spectrogram.cursorDepth === null) return formatDb(level, weighting)
+  return `${formatDb(level, weighting)}, hace ${formatSeconds(spectrogram.secondsAgo(spectrogram.cursorDepth))}`
 }
 
 const view = new SpectrumView(ui.canvas, () => {
@@ -171,6 +181,7 @@ function createPipeline(sampleRate: number): void {
     smoothingSeconds: Number(ui.smoothing.value) / 1000,
     peakFallDbPerSecond: peakFall(),
   })
+  weights = binWeights(weighting, sampleRate, pipeline.fftSize)
   historyMap = new ColumnMap(HISTORY_COLUMNS, sampleRate, pipeline.fftSize)
 }
 
@@ -286,6 +297,20 @@ ui.smoothing.addEventListener('input', () => {
 ui.fftSize.addEventListener('change', () => {
   if (pipeline) createPipeline(pipeline.sampleRate)
 })
+
+function applyWeighting(): void {
+  weighting = isWeighting(ui.weighting.value) ? ui.weighting.value : 'Z'
+  if (pipeline) weights = binWeights(weighting, pipeline.sampleRate, pipeline.fftSize)
+  view.setWeighting(weighting)
+  spectrogram.setWeighting(weighting)
+  refreshNow()
+}
+ui.weighting.selectedIndex = loadNumber('weighting', 0, 2) ?? ui.weighting.selectedIndex
+ui.weighting.addEventListener('change', () => {
+  saveNumber('weighting', ui.weighting.selectedIndex)
+  applyWeighting()
+})
+applyWeighting()
 
 ui.spectrumMode.selectedIndex = loadNumber('spectrum-mode', 0, 1) ?? 0
 ui.spectrumMode.addEventListener('change', () => {
@@ -436,7 +461,7 @@ function addMarkAtCursor(): void {
   const row = depth === null ? null : spectrogram.depthToRow(depth)
   const time = row === null ? null : (history?.timeOf(row) ?? null)
   const when = time === null ? null : new Date(time).toLocaleTimeString('es')
-  marks.add({ hz, db: cursorLevel(), band, when, row })
+  marks.add({ hz, db: cursorLevel(), band, weighting, when, row })
 }
 
 /** Marca que ya está bajo el puntero: un clic ahí la selecciona en vez de duplicarla. */
@@ -459,7 +484,7 @@ function renderMarks(): void {
 }
 
 ui.markDominant.addEventListener('click', () => {
-  if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, band: false, when: null, row: null })
+  if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, band: false, weighting, when: null, row: null })
 })
 ui.marksClear.addEventListener('click', () => {
   if (!confirm(`¿Quitar las ${marks.items.length} marcas?`)) return

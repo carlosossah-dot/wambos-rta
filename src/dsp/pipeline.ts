@@ -69,6 +69,15 @@ export class SpectrumPipeline {
     this.ring.reset()
   }
 
+  /** Nivel de todo el espectro con la ponderación dada, en dB por bin. */
+  totalDb(weights: Float32Array): number {
+    let sum = 0
+    // Los bins 0 y 1 llevan la componente continua, que no es sonido.
+    for (let k = 2; k < this.average.length; k++) sum += this.average[k] * 10 ** (weights[k] / 10)
+    // La ventana Hann reparte cada tono entre bins vecinos: suman 1,5 veces su potencia.
+    return powerToDb(sum / 1.5)
+  }
+
   resetPeaks(): void {
     this.tracker.reset(this.level)
   }

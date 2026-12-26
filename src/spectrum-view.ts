@@ -1,7 +1,9 @@
-import { BAND_COUNT, bandAt, bandHigh, bandLow, type ThirdOctaveBands } from './dsp/bands'
+import { BAND_COUNT, bandAt, bandCenter, bandHigh, bandLow, type ThirdOctaveBands } from './dsp/bands'
 import { ColumnMap, MAX_DB, MIN_DB, MAX_HZ, MIN_HZ, hzToUnit, unitToHz } from './dsp/scale'
+import { weightingDb, type Weighting } from './dsp/weighting'
 import type { SpectrumPipeline } from './dsp/pipeline'
 import type { Mark } from './marks'
+import { dbUnit } from './format'
 import { X_LABELS, drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
 
 /** Dibuja en píxeles físicos. La rejilla se guarda aparte y solo se rehace al cambiar tamaño o tema. */
@@ -14,6 +16,10 @@ export class SpectrumView {
   private levels = new Float32Array(1)
   private peaks = new Float32Array(1)
   private map: ColumnMap | null = null
+  private weighting: Weighting = 'Z'
+  /** Corrección en dB por columna de píxeles y por banda. */
+  private columnWeights = new Float32Array(1)
+  private readonly bandWeights = new Float32Array(BAND_COUNT)
   private colors = { trace: '', peak: '', cursor: '', mark: '', onMark: '', font: '' }
   private fill: CanvasGradient | string = ''
 
@@ -24,6 +30,25 @@ export class SpectrumView {
       this.resize(width, height, ratio)
       onResize()
     })
+  }
+
+  setWeighting(weighting: Weighting): void {
+    this.weighting = weighting
+    for (let b = 0; b < BAND_COUNT; b++) this.bandWeights[b] = weightingDb(weighting, bandCenter(b))
+    this.updateColumnWeights()
+    this.refreshTheme() // la unidad del eje cambia
+  }
+
+  private updateColumnWeights(): void {
+    const { width } = this.area
+    this.columnWeights = Float32Array.from({ length: width }, (_, x) =>
+      weightingDb(this.weighting, unitToHz((x + 0.5) / width)),
+    )
+  }
+
+  private reduce(map: ColumnMap, db: Float32Array, out: Float32Array): void {
+    map.reduce(db, out)
+    for (let x = 0; x < out.length; x++) out[x] += this.columnWeights[x]
   }
 
   /** Posición horizontal en píxeles CSS, relativa al canvas → frecuencia. */
@@ -52,7 +77,7 @@ export class SpectrumView {
       if (this.map?.columns !== width || this.map.sampleRate !== data.sampleRate || this.map.fftSize !== data.fftSize) {
         this.map = new ColumnMap(width, data.sampleRate, data.fftSize)
       }
-      this.map.reduce(data.level, this.levels)
+      this.reduce(this.map, data.level, this.levels)
       ctx.lineJoin = 'round'
       this.trace(this.levels, true)
       ctx.fillStyle = this.fill
@@ -62,7 +87,7 @@ export class SpectrumView {
       ctx.lineWidth = 1.5 * ratio
       ctx.stroke()
       if (showPeaks) {
-        this.map.reduce(data.peaks, this.peaks)
+        this.reduce(this.map, data.peaks, this.peaks)
         this.trace(this.peaks, false)
         ctx.strokeStyle = this.colors.peak
         ctx.lineWidth = ratio
@@ -94,6 +119,7 @@ export class SpectrumView {
     this.levels = new Float32Array(this.area.width)
     this.peaks = new Float32Array(this.area.width)
     this.map = null
+    this.updateColumnWeights()
     this.refreshTheme()
   }
 
@@ -136,12 +162,13 @@ export class SpectrumView {
         ctx.fillRect(x, top, barWidth, height)
         ctx.globalAlpha = 1
       }
-      const y = this.y(bands.level[b])
+      const y = this.y(bands.level[b] + this.bandWeights[b])
       ctx.fillStyle = b === selected ? colors.cursor : colors.trace
       ctx.fillRect(x, y, barWidth, floor - y)
-      if (showPeaks && bands.peaks[b] > MIN_DB) {
+      const peak = bands.peaks[b] + this.bandWeights[b]
+      if (showPeaks && peak > MIN_DB) {
         ctx.fillStyle = colors.peak
-        ctx.fillRect(x, this.y(bands.peaks[b]) - ratio, barWidth, 2 * ratio)
+        ctx.fillRect(x, this.y(peak) - ratio, barWidth, 2 * ratio)
       }
     }
   }
@@ -206,7 +233,7 @@ export class SpectrumView {
       ctx.fillText(String(db).replace('-', '−'), left - 7 * ratio, this.y(db))
     }
     ctx.textAlign = 'left'
-    ctx.fillText('dBFS', 4 * ratio, 8 * ratio)
+    ctx.fillText(dbUnit(this.weighting), 4 * ratio, 8 * ratio)
     drawFrequencyLabels(ctx, this.area)
     ctx.fillStyle = major
     ctx.fillRect(right, top, line, height)

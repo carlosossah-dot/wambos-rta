@@ -1,5 +1,7 @@
 import { byteToDb, type SpectrogramHistory } from './dsp/history'
 import { hzToUnit, unitToHz } from './dsp/scale'
+import { weightingDb, type Weighting } from './dsp/weighting'
+import { dbUnit } from './format'
 import type { Mark } from './marks'
 import { drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
 
@@ -35,6 +37,9 @@ export class SpectrogramView {
   private floorDb = -100
   private spanDb = 80
   private stale = true
+  private weighting: Weighting = 'Z'
+  /** Corrección por columna, en pasos de 0,5 dB como la historia. */
+  private offsets = new Int16Array(1)
   private painted = 0
   private rowsPerLine = 1
   private line = new Uint8Array(1)
@@ -65,9 +70,14 @@ export class SpectrogramView {
     this.stale = true
   }
 
+  setWeighting(weighting: Weighting): void {
+    this.weighting = weighting
+    this.stale = true
+  }
+
   /** Ruido de fondo y nivel más alto de lo que se ve, o null si no hay señal. */
   visibleRange(): [number, number] | null {
-    return this.history?.levelRange(this.visibleRows(), 0.5, 0.999) ?? null
+    return this.history?.levelRange(this.visibleRows(), 0.5, 0.999, this.offsets) ?? null
   }
 
   refreshTheme(): void {
@@ -97,7 +107,8 @@ export class SpectrogramView {
 
   levelAt(hz: number, row: number): number | null {
     const columns = this.history?.columns ?? 0
-    return this.history?.levelDb(row, Math.min(columns - 1, Math.floor(hzToUnit(hz) * columns))) ?? null
+    const level = this.history?.levelDb(row, Math.min(columns - 1, Math.floor(hzToUnit(hz) * columns))) ?? null
+    return level === null ? null : level + weightingDb(this.weighting, hz)
   }
 
   /** Posición vertical de una fila en píxeles CSS, o null si ya salió de la vista. */
@@ -142,6 +153,9 @@ export class SpectrogramView {
       const [r, g, b] = colorAt((byteToDb(i) - this.floorDb) / this.spanDb)
       this.palette.set([r, g, b, 255], i * 4)
     }
+    this.offsets = Int16Array.from({ length: history.columns }, (_, x) =>
+      Math.round(2 * weightingDb(this.weighting, unitToHz((x + 0.5) / history.columns))),
+    )
     this.painted = 0
     this.stale = false
   }
@@ -149,7 +163,7 @@ export class SpectrogramView {
   private paintNewRows(history: SpectrogramHistory): void {
     if (this.stale) this.rebuild(history)
     if (this.painted === history.count) return
-    const { rowsPerLine, line, palette, image } = this
+    const { rowsPerLine, line, palette, image, offsets } = this
     const pixels = this.pixels!
     const last = Math.floor((history.count - 1) / rowsPerLine)
     // La última línea pudo quedar a medias: se repinta.
@@ -157,7 +171,7 @@ export class SpectrogramView {
     for (let l = first; l <= last; l++) {
       history.maxRows(l * rowsPerLine, (l + 1) * rowsPerLine, line)
       for (let x = 0; x < line.length; x++) {
-        const from = line[x] * 4
+        const from = Math.min(255, Math.max(0, line[x] + offsets[x])) * 4
         const to = x * 4
         pixels.data[to] = palette[from]
         pixels.data[to + 1] = palette[from + 1]
@@ -207,7 +221,7 @@ export class SpectrogramView {
     }
     // Escala de color, arriba a la derecha.
     const right = left + width
-    const high = `${Math.min(0, this.floorDb + this.spanDb)} dBFS`.replace('-', '−')
+    const high = `${Math.min(0, this.floorDb + this.spanDb)} ${dbUnit(this.weighting)}`.replace('-', '−')
     ctx.fillText(high, right, 11 * ratio)
     const barWidth = 90 * ratio
     const barLeft = right - ctx.measureText(high).width - 6 * ratio - barWidth

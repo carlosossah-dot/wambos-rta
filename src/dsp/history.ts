@@ -67,9 +67,10 @@ export class SpectrogramHistory {
 
   /**
    * Niveles que dejan por debajo las fracciones `low` y `high` de lo captado en
-   * las últimas `rows` filas. No cuenta el silencio digital; null si solo hay eso.
+   * las últimas `rows` filas, con `offsets` sumado a cada columna en pasos de
+   * 0,5 dB. No cuenta el silencio digital; null si solo hay eso.
    */
-  levelRange(rows: number, low: number, high: number): [number, number] | null {
+  levelRange(rows: number, low: number, high: number, offsets?: Int16Array): [number, number] | null {
     const counts = new Uint32Array(256)
     let total = 0
     for (let row = Math.max(0, this.count - this.capacity, this.count - Math.ceil(rows)); row < this.count; row++) {
@@ -77,7 +78,7 @@ export class SpectrogramHistory {
       for (let x = 0; x < this.columns; x++) {
         const value = this.data[start + x]
         if (value === 0) continue
-        counts[value]++
+        counts[offsets ? Math.min(255, Math.max(0, value + offsets[x])) : value]++
         total++
       }
     }

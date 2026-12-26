@@ -8,13 +8,25 @@ import { resampleCurve } from './reference'
 import { MAX_REFERENCES, referenceName, type SavedReference } from './reference-list'
 import { X_LABELS, drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type PlotArea } from './plot'
 
+interface LegendRow {
+  text: string
+  active: boolean
+  font: string
+  width: number
+  color: string
+}
+
 /** Dibuja en píxeles físicos. La rejilla se guarda aparte y solo se rehace al cambiar tamaño o tema. */
 export class SpectrumView {
   cursorHz: number | null = null
   /** Barras de 1/3 de octava en vez de curva; vale también sin captura. */
   bandMode = false
-  /** Referencias visibles con su curva ya ponderada, por columna. La de comparación va al final, encima. */
-  private references: { item: SavedReference; line: Float32Array; active: boolean }[] = []
+  /** Oculta no se pinta, pero sigue dando el nivel bajo el cursor. */
+  hidden = false
+  /** Referencias visibles con su trazo ya ponderado. La de comparación va al final, encima. */
+  private references: { item: SavedReference; line: Path2D; active: boolean }[] = []
+  /** Rótulos ya medidos; null si hay que rehacerlos. */
+  private legend: LegendRow[] | null = null
   private referenceColors: string[] = []
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
@@ -48,14 +60,16 @@ export class SpectrumView {
 
   setReferences(visible: readonly SavedReference[], active: SavedReference | null): void {
     this.references = visible
-      .map((item) => ({ item, line: new Float32Array(0), active: item === active }))
+      .map((item) => ({ item, line: new Path2D(), active: item === active }))
       .sort((a, b) => Number(a.active) - Number(b.active))
     this.updateReferenceLines()
   }
 
   private updateReferenceLines(): void {
+    this.legend = null
     for (const reference of this.references) {
-      reference.line = resampleCurve(reference.item.curve, this.area.width).map((db, x) => db + this.columnWeights[x])
+      const levels = resampleCurve(reference.item.curve, this.area.width).map((db, x) => db + this.columnWeights[x])
+      reference.line = this.trace(levels)
     }
   }
 
@@ -67,8 +81,8 @@ export class SpectrumView {
     this.updateReferenceLines()
   }
 
-  private reduce(map: ColumnMap, db: Float32Array, out: Float32Array): void {
-    map.reduce(db, out)
+  private reduce(map: ColumnMap, power: Float64Array, out: Float32Array): void {
+    map.reduce(power, out)
     for (let x = 0; x < out.length; x++) out[x] += this.columnWeights[x]
   }
 
@@ -88,34 +102,37 @@ export class SpectrumView {
   /** Con `bands` dibuja barras de 1/3 de octava en vez de la curva de la FFT. */
   draw(data: SpectrumPipeline | null, bands: ThirdOctaveBands | null, showPeaks: boolean, marks: readonly Mark[]): void {
     const { ctx } = this
-    const { ratio, width } = this.area
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
-    if (this.grid.width > 0) ctx.drawImage(this.grid, 0, 0)
-    if (bands) {
+    const { ratio, left, top, width, height } = this.area
+    if (bands || !data?.hasData) {
       this.map = null
-      if (bands.hasData) this.drawBands(bands, showPeaks)
-    } else if (data?.hasData) {
+    } else {
       if (this.map?.columns !== width || this.map.sampleRate !== data.sampleRate || this.map.fftSize !== data.fftSize) {
         this.map = new ColumnMap(width, data.sampleRate, data.fftSize)
       }
-      this.reduce(this.map, data.level, this.levels)
+      this.reduce(this.map, data.average, this.levels)
+    }
+    if (this.hidden) return
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    if (this.grid.width > 0) ctx.drawImage(this.grid, 0, 0)
+    if (bands?.hasData) this.drawBands(bands, showPeaks)
+    if (this.map && data) {
+      const line = this.trace(this.levels)
+      const shape = new Path2D(line)
+      const end = this.levels.indexOf(-Infinity)
+      shape.lineTo(left + (end === -1 ? width : end), top + height)
+      shape.lineTo(left, top + height)
       ctx.lineJoin = 'round'
-      this.trace(this.levels, true)
       ctx.fillStyle = this.fill
-      ctx.fill()
-      this.trace(this.levels, false)
+      ctx.fill(shape)
       ctx.strokeStyle = this.colors.trace
       ctx.lineWidth = 1.5 * ratio
-      ctx.stroke()
+      ctx.stroke(line)
       if (showPeaks) {
-        this.reduce(this.map, data.peaks, this.peaks)
-        this.trace(this.peaks, false)
+        this.reduce(this.map, data.peakPower, this.peaks)
         ctx.strokeStyle = this.colors.peak
         ctx.lineWidth = ratio
-        ctx.stroke()
+        ctx.stroke(this.trace(this.peaks))
       }
-    } else {
-      this.map = null
     }
     this.drawReferences()
     this.drawMarks(marks)
@@ -132,6 +149,7 @@ export class SpectrumView {
     gradient.addColorStop(0, color('--fill-top'))
     gradient.addColorStop(1, color('--fill-bottom'))
     this.fill = gradient
+    this.legend = null
     this.drawGrid(color('--grid'), color('--grid-minor'), color('--muted'), style.fontFamily)
   }
 
@@ -155,18 +173,11 @@ export class SpectrumView {
     return this.area.top + ((MAX_DB - clamped) / (MAX_DB - MIN_DB)) * this.area.height
   }
 
-  private trace(values: Float32Array, closed: boolean): void {
-    const { ctx } = this
+  private trace(values: Float32Array): Path2D {
+    const path = new Path2D()
     const { left } = this.area
-    const floor = this.area.top + this.area.height
-    ctx.beginPath()
-    if (closed) ctx.moveTo(left, floor)
-    let x = 0
-    for (; x < values.length && values[x] !== -Infinity; x++) ctx.lineTo(left + x + 0.5, this.y(values[x]))
-    if (closed) {
-      ctx.lineTo(left + x, floor)
-      ctx.closePath()
-    }
+    for (let x = 0; x < values.length && values[x] !== -Infinity; x++) path.lineTo(left + x + 0.5, this.y(values[x]))
+    return path
   }
 
   private bandEdge(hz: number): number {
@@ -180,14 +191,13 @@ export class SpectrumView {
       const color = this.referenceColors[item.slot]
       const thickness = (active ? 3 : 1.75) * ratio
       if (!this.bandMode) {
-        this.trace(line, false)
         ctx.lineJoin = 'round'
         ctx.strokeStyle = colors.outline
         ctx.lineWidth = thickness + 2 * ratio
-        ctx.stroke()
+        ctx.stroke(line)
         ctx.strokeStyle = color
         ctx.lineWidth = thickness
-        ctx.stroke()
+        ctx.stroke(line)
         continue
       }
       for (let b = 0; b < BAND_COUNT; b++) {
@@ -214,15 +224,7 @@ export class SpectrumView {
     const rowHeight = 16 * ratio
     ctx.textAlign = 'right'
     ctx.textBaseline = 'middle'
-    const rows = this.references.toReversed().map(({ item, active }) => {
-      ctx.font = `${active ? 700 : 400} ${12 * ratio}px ${colors.font}`
-      let text = referenceName(item)
-      if (ctx.measureText(text).width > width * 0.4) {
-        while (text && ctx.measureText(`${text}…`).width > width * 0.4) text = text.slice(0, -1)
-        text = `${text.trimEnd()}…`
-      }
-      return { text, active, font: ctx.font, width: ctx.measureText(text).width, color: this.referenceColors[item.slot] }
-    })
+    const rows = (this.legend ??= this.measureLegend())
     const widest = Math.max(...rows.map((row) => row.width))
     ctx.globalAlpha = 0.85
     ctx.fillStyle = colors.outline
@@ -235,6 +237,21 @@ export class SpectrumView {
       ctx.fillText(row.text, right, y)
       const thickness = (row.active ? 3 : 1.75) * ratio
       ctx.fillRect(right - widest - 24 * ratio, y - thickness / 2, 18 * ratio, thickness)
+    })
+  }
+
+  private measureLegend(): LegendRow[] {
+    const { ctx, colors } = this
+    const limit = this.area.width * 0.4
+    return this.references.toReversed().map(({ item, active }) => {
+      const font = `${active ? 700 : 400} ${12 * this.area.ratio}px ${colors.font}`
+      ctx.font = font
+      let text = referenceName(item)
+      if (ctx.measureText(text).width > limit) {
+        while (text && ctx.measureText(`${text}…`).width > limit) text = text.slice(0, -1)
+        text = `${text.trimEnd()}…`
+      }
+      return { text, active, font, width: ctx.measureText(text).width, color: this.referenceColors[item.slot] }
     })
   }
 

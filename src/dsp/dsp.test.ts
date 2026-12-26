@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SpectrumAnalyzer, hann } from './analyzer'
+import { SpectrumAnalyzer, hann, powerToDb } from './analyzer'
 import { FFT } from './fft'
 import { RingBuffer } from './ring-buffer'
 
@@ -12,7 +12,8 @@ function sine(bin: number, amplitude = 1, size = N, phase = 0): Float32Array {
 function spectrum(samples: Float32Array): Float32Array {
   const analyzer = new SpectrumAnalyzer(samples.length)
   const out = new Float32Array(analyzer.binCount)
-  analyzer.decibels(samples, out)
+  analyzer.power(samples, out)
+  out.forEach((power, k) => (out[k] = powerToDb(power)))
   return out
 }
 
@@ -108,5 +109,25 @@ describe('RingBuffer', () => {
     expect(count).toBe(2)
     ring.push(new Float32Array(1), window, () => count++)
     expect(count).toBe(3)
+  })
+})
+
+describe('espectro de señales reales', () => {
+  // Los tamaños alternan entre potencias pares e impares de 2, que siguen caminos distintos.
+  it.each([4, 8, 16, 64, 128])('coincide con la transformada directa con %i muestras', (size) => {
+    const samples = Float32Array.from({ length: size }, (_, n) => Math.sin(n * n) + 0.3)
+    const window = hann(size)
+    const power = new Float64Array(size / 2 + 1)
+    new SpectrumAnalyzer(size).power(samples, power)
+    for (let k = 0; k <= size / 2; k++) {
+      let re = 0
+      let im = 0
+      for (let n = 0; n < size; n++) {
+        re += samples[n] * window[n] * Math.cos((2 * Math.PI * k * n) / size)
+        im -= samples[n] * window[n] * Math.sin((2 * Math.PI * k * n) / size)
+      }
+      const oneSided = k === 0 || k === size / 2 ? 2 / size : 4 / size
+      expect(power[k]).toBeCloseTo((re * re + im * im) * oneSided ** 2, 10)
+    }
   })
 })

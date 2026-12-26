@@ -1,60 +1,101 @@
-/** FFT compleja radix-2 en el sitio, con tablas precalculadas. */
+/**
+ * FFT compleja en el sitio, con tablas precalculadas. Une las pasadas de dos en
+ * dos (radix-4): menos multiplicaciones y menos recorridos por la memoria.
+ */
 export class FFT {
   readonly size: number
-  private readonly cos: Float64Array
-  private readonly sin: Float64Array
-  private readonly rev: Uint32Array
+  /** Parejas de posiciones que se intercambian al ordenar la entrada. */
+  private readonly swaps: Uint32Array
+  /** Por pasada y posición k: coseno y seno de los giros k, 2k y 3k. */
+  private readonly twiddles: Float64Array[] = []
 
   constructor(size: number) {
-    if (size < 2 || !Number.isInteger(Math.log2(size))) {
+    const bits = Math.log2(size)
+    if (size < 2 || !Number.isInteger(bits)) {
       throw new RangeError(`El tamaño de la FFT debe ser potencia de 2: ${size}`)
     }
     this.size = size
-    this.cos = new Float64Array(size / 2)
-    this.sin = new Float64Array(size / 2)
-    for (let i = 0; i < size / 2; i++) {
-      this.cos[i] = Math.cos((2 * Math.PI * i) / size)
-      this.sin[i] = Math.sin((2 * Math.PI * i) / size)
-    }
-    const bits = Math.log2(size)
-    this.rev = new Uint32Array(size)
+    const swaps: number[] = []
+    const rev = new Uint32Array(size)
     for (let i = 1; i < size; i++) {
-      this.rev[i] = (this.rev[i >> 1] >> 1) | ((i & 1) << (bits - 1))
+      rev[i] = (rev[i >> 1] >> 1) | ((i & 1) << (bits - 1))
+      if (rev[i] > i) swaps.push(i, rev[i])
+    }
+    this.swaps = Uint32Array.from(swaps)
+    for (let quarter = bits % 2 ? 2 : 1; quarter < size; quarter *= 4) {
+      this.twiddles.push(
+        Float64Array.from({ length: 6 * quarter }, (_, i) => {
+          const angle = (Math.PI * Math.floor(i / 6) * (1 + ((i % 6) >> 1))) / (2 * quarter)
+          return i % 2 ? Math.sin(angle) : Math.cos(angle)
+        }),
+      )
     }
   }
 
   transform(re: Float64Array, im: Float64Array): void {
-    const { size, cos, sin, rev } = this
+    const { size, swaps } = this
     if (re.length !== size || im.length !== size) {
       throw new RangeError('Los arreglos deben medir lo mismo que la FFT')
     }
-    for (let i = 0; i < size; i++) {
-      const j = rev[i]
-      if (j > i) {
-        const tr = re[i]
-        re[i] = re[j]
-        re[j] = tr
-        const ti = im[i]
-        im[i] = im[j]
-        im[j] = ti
-      }
+    for (let i = 0; i < swaps.length; i += 2) {
+      const a = swaps[i]
+      const b = swaps[i + 1]
+      const r = re[a]
+      re[a] = re[b]
+      re[b] = r
+      const m = im[a]
+      im[a] = im[b]
+      im[b] = m
     }
-    for (let half = 1; half < size; half *= 2) {
-      const step = size / (2 * half)
-      for (let start = 0; start < size; start += 2 * half) {
-        for (let k = 0; k < half; k++) {
-          const c = cos[k * step]
-          const s = sin[k * step]
-          const a = start + k
-          const b = a + half
-          const tr = re[b] * c + im[b] * s
-          const ti = im[b] * c - re[b] * s
-          re[b] = re[a] - tr
-          im[b] = im[a] - ti
-          re[a] += tr
-          im[a] += ti
+    let quarter = 1
+    if (Math.log2(size) % 2) {
+      for (let a = 0; a < size; a += 2) {
+        const r = re[a + 1]
+        const m = im[a + 1]
+        re[a + 1] = re[a] - r
+        im[a + 1] = im[a] - m
+        re[a] += r
+        im[a] += m
+      }
+      quarter = 2
+    }
+    for (const table of this.twiddles) {
+      for (let k = 0, t = 0; k < quarter; k++, t += 6) {
+        const c1 = table[t]
+        const s1 = table[t + 1]
+        const c2 = table[t + 2]
+        const s2 = table[t + 3]
+        const c3 = table[t + 4]
+        const s3 = table[t + 5]
+        for (let a = k; a < size; a += 4 * quarter) {
+          const b = a + quarter
+          const c = b + quarter
+          const d = c + quarter
+          const br = re[b] * c2 + im[b] * s2
+          const bi = im[b] * c2 - re[b] * s2
+          const cr = re[c] * c1 + im[c] * s1
+          const ci = im[c] * c1 - re[c] * s1
+          const dr = re[d] * c3 + im[d] * s3
+          const di = im[d] * c3 - re[d] * s3
+          const evenR = re[a] + br
+          const evenI = im[a] + bi
+          const oddR = re[a] - br
+          const oddI = im[a] - bi
+          const sumR = cr + dr
+          const sumI = ci + di
+          const diffR = cr - dr
+          const diffI = ci - di
+          re[a] = evenR + sumR
+          im[a] = evenI + sumI
+          re[b] = oddR + diffI
+          im[b] = oddI - diffR
+          re[c] = evenR - sumR
+          im[c] = evenI - sumI
+          re[d] = oddR - diffI
+          im[d] = oddI + diffR
         }
       }
+      quarter *= 4
     }
   }
 }

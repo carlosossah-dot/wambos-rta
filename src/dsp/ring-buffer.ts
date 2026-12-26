@@ -20,14 +20,16 @@ export class RingBuffer {
    */
   push(block: Float32Array, window: Float32Array, onWindow: () => void): void {
     const { data, size } = this
-    for (let i = 0; i < block.length; i++) {
-      data[this.write] = block[i]
-      this.write = this.write + 1 === size ? 0 : this.write + 1
-      if (--this.untilNext === 0) {
+    for (let at = 0; at < block.length; ) {
+      const count = Math.min(block.length - at, this.untilNext, size - this.write)
+      data.set(count === block.length ? block : block.subarray(at, at + count), this.write)
+      at += count
+      this.write = (this.write + count) % size
+      this.untilNext -= count
+      if (this.untilNext === 0) {
         this.untilNext = this.hop
-        const tail = size - this.write
-        for (let j = 0; j < tail; j++) window[j] = data[this.write + j]
-        for (let j = 0; j < this.write; j++) window[tail + j] = data[j]
+        window.set(data.subarray(this.write))
+        window.set(data.subarray(0, this.write), size - this.write)
         onWindow()
       }
     }

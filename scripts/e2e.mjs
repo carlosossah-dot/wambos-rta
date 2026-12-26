@@ -48,7 +48,11 @@ const scenarios = []
 const scenario = (...args) => scenarios.push(args)
 
 /** Servidor propio de dist/, que se puede apagar o hacer que publique otra versión. */
+/** Versión del service worker ya compactado: 12 cifras hexadecimales entre comillas. */
+const VERSION = /(?<=[`'"])[0-9a-f]{12}(?=[`'"])/
+
 async function serveDist() {
+  assert.match(await readFile(new URL('../dist/sw.js', import.meta.url), 'utf8'), VERSION)
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
   const state = { suffix: '' }
   const http = createServer(async (request, response) => {
@@ -56,7 +60,7 @@ async function serveDist() {
     try {
       const body = await readFile(new URL(`../dist${path}`, import.meta.url))
       response.setHeader('content-type', types[extname(path)] ?? 'application/octet-stream')
-      response.end(path === '/sw.js' ? body.toString().replace(/(VERSION = '\w+)/, `$1${state.suffix}`) : body)
+      response.end(path === '/sw.js' ? body.toString().replace(VERSION, `$&${state.suffix}`) : body)
     } catch {
       response.writeHead(404).end()
     }

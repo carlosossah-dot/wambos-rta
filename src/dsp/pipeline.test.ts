@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { powerToDb } from './analyzer'
 import { findDominant } from './dominant'
 import { SpectrumPipeline, type PipelineOptions } from './pipeline'
 import { ColumnMap, hzToUnit, unitToHz } from './scale'
@@ -35,19 +36,19 @@ describe('SpectrumPipeline', () => {
     const p = pipeline()
     p.push(tone(1171.875, 4096))
     p.push(new Float32Array(SR * 5))
-    expect(p.peaks[100]).toBeCloseTo(0, 1)
+    expect(powerToDb(p.peakPower[100])).toBeCloseTo(0, 1)
     p.resetPeaks()
-    expect(p.peaks[100]).toBe(p.level[100])
+    expect(p.peakPower[100]).toBe(p.average[100])
   })
 
   it('con caída, espera 1,5 s y luego baja a la velocidad pedida', () => {
     const p = pipeline({ peakFallDbPerSecond: 12 })
     p.push(tone(1171.875, 4096))
     p.push(new Float32Array(Math.round(1.4 / HOP_SECONDS) * HOP))
-    expect(p.peaks[100]).toBeCloseTo(0, 1)
+    expect(powerToDb(p.peakPower[100])).toBeCloseTo(0, 1)
     p.push(new Float32Array(Math.round(2.1 / HOP_SECONDS) * HOP))
-    expect(p.peaks[100]).toBeGreaterThan(-25)
-    expect(p.peaks[100]).toBeLessThan(-23)
+    expect(powerToDb(p.peakPower[100])).toBeGreaterThan(-25)
+    expect(powerToDb(p.peakPower[100])).toBeLessThan(-23)
   })
 
   it('tras un corte no mezcla muestras viejas y nuevas', () => {
@@ -95,12 +96,12 @@ describe('escala y columnas', () => {
   it.each([[200, 4096], [1500, 4096], [4000, 16384]])('%i columnas con FFT de %i conservan cualquier pico', (columns, fftSize) => {
     const map = new ColumnMap(columns, SR, fftSize)
     const out = new Float32Array(columns)
-    const db = new Float32Array(fftSize / 2 + 1)
+    const power = new Float64Array(fftSize / 2 + 1)
     const binHz = SR / fftSize
     for (let bin = Math.ceil(20 / binHz); bin * binHz < 20000; bin += 7) {
-      db.fill(-100)
-      db[bin] = -10
-      map.reduce(db, out)
+      power.fill(1e-10)
+      power[bin] = 0.1
+      map.reduce(power, out)
       const x = out.indexOf(-10)
       expect(x).toBe(Math.floor(hzToUnit(bin * binHz) * columns))
     }
@@ -109,7 +110,7 @@ describe('escala y columnas', () => {
   it('deja vacío lo que supera Nyquist', () => {
     const map = new ColumnMap(600, 16000, 4096)
     const out = new Float32Array(600)
-    map.reduce(new Float32Array(2049).fill(-50), out)
+    map.reduce(new Float64Array(2049).fill(1e-5), out)
     expect(out[Math.floor(hzToUnit(7900) * 600)]).toBe(-50)
     expect(out[599]).toBe(-Infinity)
   })

@@ -108,6 +108,7 @@ const bandMode = () => ui.spectrumMode.value === 'bands'
 
 function drawSpectrum(): void {
   view.bandMode = bandMode()
+  view.hidden = ui.spectrumBox.hidden === true
   view.draw(pipeline, bandMode() ? bands : null, ui.peakMode.value !== 'off', marks.items)
 }
 
@@ -236,7 +237,7 @@ const engine = new AudioEngine(
     pipeline.push(samples)
     // Bloque y avance miden lo mismo: sale como mucho un espectro por bloque.
     if (pipeline.spectra !== before && history && historyMap) {
-      historyMap.reduce(pipeline.instant, historyRow)
+      historyMap.reduce(pipeline.power, historyRow)
       history.push(historyRow, Date.now())
       recordReference()
     }
@@ -490,7 +491,7 @@ function referenceDifference(reference: SavedReference, hz: number): number | nu
   let difference: number
   if (bandMode()) difference = bands.level[bandAt(hz)] - reference.bands[bandAt(hz)]
   else {
-    historyMap.reduce(pipeline.level, curveRow)
+    historyMap.reduce(pipeline.average, curveRow)
     difference = curveAt(curveRow, hz) - curveAt(reference.curve, hz)
   }
   return Number.isFinite(difference) ? difference : null
@@ -499,7 +500,7 @@ function referenceDifference(reference: SavedReference, hz: number): number | nu
 /** Añade a la referencia lo que se está dibujando ahora. */
 function addToRecording(): void {
   if (!recorder || !pipeline?.hasData || !historyMap || !bands) return
-  historyMap.reduce(pipeline.level, curveRow)
+  historyMap.reduce(pipeline.average, curveRow)
   recorder.add(curveRow, bands.level)
 }
 

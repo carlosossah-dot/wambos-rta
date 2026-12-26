@@ -30,6 +30,9 @@ export class SpectrogramView {
   private readonly ctx: CanvasRenderingContext2D
   private readonly image = document.createElement('canvas')
   private readonly imageCtx = this.image.getContext('2d')!
+  /** Etiquetas y escala de color: solo se rehacen al cambiar tamaño, tema o ajustes. */
+  private readonly axes = document.createElement('canvas')
+  private axesStale = true
   private readonly palette = new Uint8ClampedArray(256 * 4)
   private area: PlotArea = plotArea(1, 1, 1)
   private history: SpectrogramHistory | null = null
@@ -50,8 +53,8 @@ export class SpectrogramView {
     this.canvas = canvas
     this.ctx = canvas.getContext('2d')!
     observeSize(canvas, (width, height, ratio) => {
-      canvas.width = width
-      canvas.height = height
+      canvas.width = this.axes.width = width
+      canvas.height = this.axes.height = height
       this.area = plotArea(width, height, ratio)
       this.refreshTheme()
       onResize()
@@ -60,19 +63,19 @@ export class SpectrogramView {
 
   setDuration(seconds: number): void {
     this.seconds = seconds
-    this.stale = true
+    this.stale = this.axesStale = true
   }
 
   /** `floorDb` es el nivel del color más oscuro; `spanDb`, lo que falta hasta el más claro. */
   setColorRange(floorDb: number, spanDb: number): void {
     this.floorDb = floorDb
     this.spanDb = spanDb
-    this.stale = true
+    this.stale = this.axesStale = true
   }
 
   setWeighting(weighting: Weighting): void {
     this.weighting = weighting
-    this.stale = true
+    this.stale = this.axesStale = true
   }
 
   /** Ruido de fondo y nivel más alto de lo que se ve, o null si no hay señal. */
@@ -84,6 +87,7 @@ export class SpectrogramView {
     const style = getComputedStyle(this.canvas)
     const color = (name: string) => style.getPropertyValue(name).trim()
     this.colors = { text: color('--muted'), mark: color('--mark'), onMark: color('--on-mark'), font: style.fontFamily }
+    this.axesStale = true
   }
 
   xToHz(cssX: number): number {
@@ -133,7 +137,8 @@ export class SpectrogramView {
       this.paintNewRows(history)
       this.copyImage(history)
     }
-    this.drawAxes()
+    if (this.axesStale) this.drawAxes()
+    ctx.drawImage(this.axes, 0, 0)
     this.drawMarks(marks)
     this.drawCursor()
   }
@@ -208,7 +213,10 @@ export class SpectrogramView {
   }
 
   private drawAxes(): void {
-    const { ctx, area, colors, seconds } = this
+    const { area, colors, seconds } = this
+    const ctx = this.axes.getContext('2d')!
+    this.axesStale = false
+    ctx.clearRect(0, 0, this.axes.width, this.axes.height)
     const { ratio, left, top, width, height } = area
     ctx.fillStyle = colors.text
     ctx.font = `${11 * ratio}px ${colors.font}`

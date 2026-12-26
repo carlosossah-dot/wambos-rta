@@ -1,3 +1,5 @@
+import { powerToDb } from './analyzer'
+
 /** Rango visible del analizador. */
 export const MIN_HZ = 20
 export const MAX_HZ = 20000
@@ -43,18 +45,30 @@ export class ColumnMap {
     }
   }
 
-  /** Las columnas por encima de Nyquist quedan en −Infinity. */
-  reduce(db: Float32Array, out: Float32Array): void {
+  /** Potencia por bin → dB por columna. Las columnas por encima de Nyquist quedan en −Infinity. */
+  reduce(power: Float64Array, out: Float32Array): void {
+    const { first, end, center } = this
     const lastBin = this.fftSize / 2
+    // Varias columnas seguidas suelen caer entre los mismos dos bins.
+    let bin = -1
+    let left = 0
+    let right = 0
     for (let x = 0; x < this.columns; x++) {
-      const end = this.end[x]
-      let value = -Infinity
-      for (let k = this.first[x]; k < end; k++) if (db[k] > value) value = db[k]
-      if (value === -Infinity && this.center[x] <= lastBin) {
-        const k = Math.min(lastBin - 1, Math.floor(this.center[x]))
-        value = db[k] + (db[k + 1] - db[k]) * (this.center[x] - k)
+      let highest = -1
+      for (let k = first[x]; k < end[x]; k++) if (power[k] > highest) highest = power[k]
+      if (highest >= 0) {
+        out[x] = powerToDb(highest)
+      } else if (center[x] <= lastBin) {
+        const k = Math.min(lastBin - 1, Math.floor(center[x]))
+        if (k !== bin) {
+          bin = k
+          left = powerToDb(power[k])
+          right = powerToDb(power[k + 1])
+        }
+        out[x] = left + (right - left) * (center[x] - k)
+      } else {
+        out[x] = -Infinity
       }
-      out[x] = value
     }
   }
 }

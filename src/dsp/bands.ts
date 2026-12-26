@@ -22,6 +22,8 @@ export const MIN_BAND_SECONDS = 0.125
 
 /** Secciones por filtro, con coeficientes a1 y a2. El numerador siempre es 1 − z⁻². */
 const SECTIONS = 3
+/** Un filtro de más, siempre en cero, para completar la última pareja. */
+const FILTERS = BAND_COUNT + 1
 
 /** Filtro paso banda Butterworth de orden 6 en tres secciones. Escribe a1 y a2, y devuelve la ganancia. */
 function design(low: number, high: number, center: number, sampleRate: number, out: Float64Array, at: number): number {
@@ -84,15 +86,17 @@ function design(low: number, high: number, center: number, sampleRate: number, o
  */
 export class ThirdOctaveBands {
   readonly level = new Float32Array(BAND_COUNT).fill(-Infinity)
+  readonly peaks = new Float32Array(BAND_COUNT).fill(-Infinity)
   peakFallDbPerSecond = 0
   hasData = false
   private readonly tracker = new PeakTracker(BAND_COUNT)
   private readonly sampleRate: number
   /** Bandas que caben por debajo de Nyquist; las demás quedan en −Infinity. */
   private readonly usable: number
-  private readonly coefficients = new Float64Array(BAND_COUNT * SECTIONS * 2)
-  private readonly gains = new Float64Array(BAND_COUNT)
-  private readonly state = new Float64Array(BAND_COUNT * SECTIONS * 2)
+  private readonly coefficients = new Float64Array(FILTERS * SECTIONS * 2)
+  private readonly gains = new Float64Array(FILTERS)
+  private readonly state = new Float64Array(FILTERS * SECTIONS * 2)
+  private readonly sums = new Float64Array(FILTERS)
   private readonly average = new Float64Array(BAND_COUNT)
   private seconds = MIN_BAND_SECONDS
 
@@ -109,44 +113,90 @@ export class ThirdOctaveBands {
     this.usable = usable
   }
 
-  get peaks(): Float32Array {
-    return this.tracker.values
-  }
-
   setSmoothing(seconds: number): void {
     this.seconds = Math.max(MIN_BAND_SECONDS, seconds)
   }
 
   resetPeaks(): void {
-    this.tracker.reset(this.level)
+    this.tracker.reset(this.average)
+    this.updatePeaks()
+  }
+
+  private updatePeaks(): void {
+    for (let band = 0; band < this.usable; band++) this.peaks[band] = powerToDb(this.tracker.values[band])
   }
 
   push(block: Float32Array): void {
-    const { coefficients: c, state: z, average, level } = this
+    const { average, level } = this
     const blockSeconds = block.length / this.sampleRate
     const keep = Math.exp(-blockSeconds / this.seconds)
+    for (let band = 0; band < this.usable; band += 2) this.filterPair(block, band)
     for (let band = 0; band < this.usable; band++) {
-      const at = band * SECTIONS * 2
-      const gain = this.gains[band]
-      let sum = 0
-      for (let i = 0; i < block.length; i++) {
-        let x = block[i] * gain
-        for (let s = at; s < at + SECTIONS * 2; s += 2) {
-          // Forma directa II traspuesta con numerador 1 − z⁻².
-          const y = x + z[s]
-          z[s] = z[s + 1] - c[s] * y
-          z[s + 1] = -x - c[s + 1] * y
-          x = y
-        }
-        sum += x * x
-      }
-      // En silencio, los restos diminutos harían muy lento el cálculo.
-      for (let s = at; s < at + SECTIONS * 2; s++) if (Math.abs(z[s]) < 1e-30) z[s] = 0
       // El doble de la media cuadrática de un seno es su amplitud al cuadrado.
-      average[band] = keep * average[band] + (1 - keep) * ((2 * sum) / block.length)
+      average[band] = keep * average[band] + (1 - keep) * ((2 * this.sums[band]) / block.length)
       level[band] = powerToDb(average[band])
     }
     this.hasData = true
-    this.tracker.update(level, blockSeconds, this.peakFallDbPerSecond)
+    this.tracker.update(average, blockSeconds, this.peakFallDbPerSecond)
+    this.updatePeaks()
+  }
+
+  /**
+   * Es el bucle más repetido de la app: por eso las tres secciones van desplegadas,
+   * con el estado en variables locales, y las bandas de dos en dos, que el procesador
+   * calcula a la vez. Forma directa II traspuesta con numerador 1 − z⁻².
+   */
+  private filterPair(block: Float32Array, band: number): void {
+    const { coefficients: c, state: z, gains, sums } = this
+    const at = band * SECTIONS * 2
+    const gainA = gains[band]
+    const gainB = gains[band + 1]
+    const a0 = c[at], a1 = c[at + 1], a2 = c[at + 2], a3 = c[at + 3], a4 = c[at + 4], a5 = c[at + 5]
+    const b0 = c[at + 6], b1 = c[at + 7], b2 = c[at + 8], b3 = c[at + 9], b4 = c[at + 10], b5 = c[at + 11]
+    let p0 = z[at], p1 = z[at + 1], p2 = z[at + 2], p3 = z[at + 3], p4 = z[at + 4], p5 = z[at + 5]
+    let q0 = z[at + 6], q1 = z[at + 7], q2 = z[at + 8], q3 = z[at + 9], q4 = z[at + 10], q5 = z[at + 11]
+    let sumA = 0
+    let sumB = 0
+    for (let i = 0; i < block.length; i++) {
+      const x = block[i] * gainA
+      const u = x + p0
+      p0 = p1 - a0 * u
+      p1 = -x - a1 * u
+      const v = u + p2
+      p2 = p3 - a2 * v
+      p3 = -u - a3 * v
+      const y = v + p4
+      p4 = p5 - a4 * y
+      p5 = -v - a5 * y
+      sumA += y * y
+
+      const X = block[i] * gainB
+      const U = X + q0
+      q0 = q1 - b0 * U
+      q1 = -X - b1 * U
+      const V = U + q2
+      q2 = q3 - b2 * V
+      q3 = -U - b3 * V
+      const Y = V + q4
+      q4 = q5 - b4 * Y
+      q5 = -V - b5 * Y
+      sumB += Y * Y
+    }
+    z[at] = p0
+    z[at + 1] = p1
+    z[at + 2] = p2
+    z[at + 3] = p3
+    z[at + 4] = p4
+    z[at + 5] = p5
+    z[at + 6] = q0
+    z[at + 7] = q1
+    z[at + 8] = q2
+    z[at + 9] = q3
+    z[at + 10] = q4
+    z[at + 11] = q5
+    // En silencio, los restos diminutos harían muy lento el cálculo.
+    for (let s = at; s < at + SECTIONS * 4; s++) if (Math.abs(z[s]) < 1e-30) z[s] = 0
+    sums[band] = sumA
+    sums[band + 1] = sumB
   }
 }

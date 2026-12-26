@@ -12,14 +12,17 @@ export interface PipelineOptions {
   peakFallDbPerSecond: number
 }
 
-/** Muestras → ventanas → FFT → suavizado → picos. No reserva memoria al procesar. */
+/**
+ * Muestras → ventanas → FFT → suavizado → picos. Todo se guarda en potencia: los
+ * logaritmos son lo más lento, y solo hacen falta para lo que se muestra.
+ */
 export class SpectrumPipeline {
   readonly fftSize: number
   readonly sampleRate: number
-  /** Espectro suavizado en dBFS, por bin. */
-  readonly level: Float32Array
-  /** Último espectro sin suavizar en dBFS, para el espectrograma. */
-  readonly instant: Float32Array
+  /** Último espectro sin suavizar, para el espectrograma. */
+  readonly power: Float64Array
+  /** Espectro suavizado. */
+  readonly average: Float64Array
   /** Espectros calculados. */
   spectra = 0
   peakFallDbPerSecond: number
@@ -28,8 +31,11 @@ export class SpectrumPipeline {
   private readonly analyzer: SpectrumAnalyzer
   private readonly ring: RingBuffer
   private readonly window: Float32Array
-  private readonly power: Float32Array
-  private readonly average: Float64Array
+  private readonly decibels: Float32Array
+  /** Espectro al que corresponde `decibels`. */
+  private converted = 0
+  private weights: Float32Array | null = null
+  private readonly gains: Float64Array
   private readonly tracker: PeakTracker
   private readonly hopSeconds: number
   private keep = 0
@@ -43,17 +49,26 @@ export class SpectrumPipeline {
     this.ring = new RingBuffer(options.fftSize, options.hop)
     this.window = new Float32Array(options.fftSize)
     const bins = this.analyzer.binCount
-    this.power = new Float32Array(bins)
+    this.power = new Float64Array(bins)
     this.average = new Float64Array(bins)
-    this.level = new Float32Array(bins)
-    this.instant = new Float32Array(bins)
+    this.decibels = new Float32Array(bins)
+    this.gains = new Float64Array(bins)
     this.tracker = new PeakTracker(bins)
     this.setSmoothing(options.smoothingSeconds)
   }
 
-  /** Picos en dBFS, por bin. */
-  get peaks(): Float32Array {
+  get peakPower(): Float64Array {
     return this.tracker.values
+  }
+
+  /** Espectro suavizado en dBFS. Se convierte solo al pedirlo, una vez por espectro. */
+  get level(): Float32Array {
+    const { decibels, average } = this
+    if (this.converted !== this.spectra) {
+      this.converted = this.spectra
+      for (let k = 0; k < decibels.length; k++) decibels[k] = powerToDb(average[k])
+    }
+    return decibels
   }
 
   setSmoothing(seconds: number): void {
@@ -71,29 +86,34 @@ export class SpectrumPipeline {
 
   /** Nivel de todo el espectro con la ponderación dada, en dB por bin. */
   totalDb(weights: Float32Array): number {
+    const { average, gains } = this
+    if (weights !== this.weights) {
+      this.weights = weights
+      for (let k = 0; k < gains.length; k++) gains[k] = 10 ** (weights[k] / 10)
+    }
     let sum = 0
     // Los bins 0 y 1 llevan la componente continua, que no es sonido.
-    for (let k = 2; k < this.average.length; k++) sum += this.average[k] * 10 ** (weights[k] / 10)
+    for (let k = 2; k < average.length; k++) sum += average[k] * gains[k]
     // La ventana Hann reparte cada tono entre bins vecinos: suman 1,5 veces su potencia.
     return powerToDb(sum / 1.5)
   }
 
   resetPeaks(): void {
-    this.tracker.reset(this.level)
+    this.tracker.reset(this.average)
   }
 
   private readonly update = (): void => {
-    const { power, average, level, instant } = this
+    const { power, average } = this
     this.analyzer.power(this.window, power)
     // El primer espectro entra directo, sin subir desde el silencio.
     const keep = this.hasData ? this.keep : 0
-    for (let k = 0; k < level.length; k++) {
+    for (let k = 0; k < average.length; k++) {
       // Se promedia potencia, no dB: así el ruido no se subestima.
-      instant[k] = powerToDb(power[k])
-      average[k] = keep * average[k] + (1 - keep) * power[k]
-      level[k] = powerToDb(average[k])
+      const value = keep * average[k] + (1 - keep) * power[k]
+      // En silencio, los restos diminutos harían muy lento el cálculo.
+      average[k] = value < 1e-30 ? 0 : value
     }
-    this.tracker.update(level, this.hopSeconds, this.peakFallDbPerSecond)
+    this.tracker.update(average, this.hopSeconds, this.peakFallDbPerSecond)
     this.hasData = true
     this.spectra++
   }

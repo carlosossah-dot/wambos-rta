@@ -11,6 +11,7 @@
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
+    "useDefineForClassFields": false,
     "moduleDetection": "force",
     "noEmit": true,
 

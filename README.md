@@ -64,3 +64,7 @@ Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de 
 - Las ponderaciones A y C siguen las curvas de IEC 61672 y se aplican a todas las lecturas; Z no corrige nada. En las bandas se usa el valor del centro de cada una.
 - El nivel total suma la energía de todo el espectro: un seno de amplitud máxima da 0 dBFS.
 - El nivel es relativo al máximo digital (dBFS). El micrófono no está calibrado, así que **no sirve como sonómetro**.
+
+## Icono
+
+`design/icono.svg` es el original del icono: el logo de Wambos con «RTA». Los PNG de `public/` salen de él; `favicon.svg` lleva solo el símbolo, porque las letras no se leen a ese tamaño.

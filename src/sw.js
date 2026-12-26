@@ -3,6 +3,7 @@
 const VERSION = '__VERSION__'
 const FILES = ['__FILES__']
 // Otros proyectos pueden compartir el dominio: solo se tocan las cachés propias.
+// Es el nombre antiguo de la app: cambiarlo dejaría cachés viejas sin borrar.
 const PREFIX = 'espectro-'
 const CACHE = PREFIX + VERSION
 

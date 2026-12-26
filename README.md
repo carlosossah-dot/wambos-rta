@@ -1,4 +1,4 @@
-# Espectro
+# Wambos RTA
 
 Analizador de espectro de audio en tiempo real (RTA) para el navegador. Analiza el micrófono en el propio equipo: no graba ni envía audio.
 

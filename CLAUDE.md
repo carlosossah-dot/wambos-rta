@@ -1,4 +1,4 @@
-# Espectro: analizador de espectro de audio para navegador web
+# Wambos RTA: analizador de espectro de audio para navegador web
 - TypeScript estricto y Vite, sin framework de interfaz
 - DSP en src/dsp (sin DOM ni Web Audio)
 - Pruebas: npx vitest run; compilación: npm run build

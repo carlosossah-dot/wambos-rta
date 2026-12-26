@@ -551,7 +551,7 @@ scenario('guardar imagen en el ordenador', { tone: true, context: { viewport: { 
   await page.click('#pause')
   const save = async (name) => {
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-image')])
-    assert.match(download.suggestedFilename(), /^espectro-\d{4}-\d\d-\d\d-\d{6}\.png$/)
+    assert.match(download.suggestedFilename(), /^wambos-rta-\d{4}-\d\d-\d\d-\d{6}\.png$/)
     if (shots) await copyFile(await download.path(), `${shots}/${name}.png`)
     return inspectPng(page, await readFile(await download.path(), 'base64'))
   }

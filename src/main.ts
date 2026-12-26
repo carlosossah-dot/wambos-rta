@@ -587,7 +587,7 @@ async function saveImage(): Promise<void> {
   // Los nombres pueden ser largos: estas líneas se parten por cualquier espacio.
   const compared = references.visible.map((item) => `Referencia: ${referenceName(item)} (${formatDate(item.time)})`)
   const blob = await renderSnapshot({
-    title: 'Espectro',
+    title: 'Wambos RTA',
     date: time.toLocaleString('es', { dateStyle: 'long', timeStyle: 'medium' }),
     // Con espacios duros, cada dato pasa entero a la línea siguiente.
     details: [...details.map((text) => text.replaceAll(' ', '\u00a0').replaceAll('\u00a0·\u00a0', '\u00a0· ')), ...compared],
@@ -602,7 +602,7 @@ async function saveImage(): Promise<void> {
     return
   }
   const stamp = time.toLocaleString('sv').replace(' ', '-').replaceAll(':', '')
-  await saveFile(new File([blob], `espectro-${stamp}.png`, { type: 'image/png' }))
+  await saveFile(new File([blob], `wambos-rta-${stamp}.png`, { type: 'image/png' }))
 }
 
 ui.saveImage.addEventListener('click', () => void saveImage())

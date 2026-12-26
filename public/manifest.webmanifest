@@ -1,6 +1,6 @@
 {
-  "name": "Espectro: analizador de audio",
-  "short_name": "Espectro",
+  "name": "Wambos RTA: analizador de audio",
+  "short_name": "Wambos RTA",
   "description": "Analizador de espectro de audio en tiempo real. Funciona sin conexión.",
   "lang": "es",
   "start_url": "./",

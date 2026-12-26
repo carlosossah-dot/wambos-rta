@@ -6,6 +6,8 @@ import { SpectrumPipeline } from './dsp/pipeline'
 import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
 import { formatDb, formatExactHz, formatHz, formatSeconds } from './format'
 import { MarkList, type Mark } from './marks'
+import { PlotResizer } from './resizer'
+import { loadNumber, saveNumber } from './settings'
 import { SpectrogramView } from './spectrogram-view'
 import { SpectrumView } from './spectrum-view'
 
@@ -20,8 +22,12 @@ const ui = {
   spectrogramControls: byId('spectrogram-controls'),
   view: byId<HTMLSelectElement>('view'),
   duration: byId<HTMLSelectElement>('duration'),
-  floor: byId<HTMLInputElement>('floor'),
-  floorValue: byId('floor-value'),
+  resetSize: byId<HTMLButtonElement>('reset-size'),
+  sensitivity: byId<HTMLInputElement>('sensitivity'),
+  sensitivityValue: byId('sensitivity-value'),
+  span: byId<HTMLInputElement>('span'),
+  spanValue: byId('span-value'),
+  autoColor: byId<HTMLButtonElement>('auto-color'),
   marks: byId('marks'),
   marksHelp: byId('marks-help'),
   marksClear: byId<HTMLButtonElement>('marks-clear'),
@@ -207,6 +213,7 @@ function renderState(): void {
   ui.pause.textContent = paused ? 'Reanudar' : 'Pausar'
   // Cambiar la FFT exige audio nuevo y borraría la gráfica congelada.
   ui.fftSize.disabled = paused
+  ui.autoColor.disabled = state.kind !== 'running'
   ui.message.hidden = state.kind === 'running'
   ui.message.textContent =
     state.kind === 'error'
@@ -267,17 +274,59 @@ ui.duration.addEventListener('change', () => {
   spectrogram.setDuration(Number(ui.duration.value))
   requestDraw()
 })
-ui.floor.addEventListener('input', () => {
-  const db = Number(ui.floor.value)
-  ui.floorValue.textContent = `−${-db} dBFS`
-  spectrogram.setFloor(db)
+
+// La sensibilidad es el nivel más débil con color, sin signo: 100 → −100 dBFS.
+const colorSliders = [ui.sensitivity, ui.span]
+
+function applyColors(): void {
+  const sensitivity = Number(ui.sensitivity.value)
+  const span = Number(ui.span.value)
+  ui.sensitivityValue.textContent = `−${sensitivity} dBFS`
+  ui.spanValue.textContent = `${span} dB`
+  spectrogram.setColorRange(-sensitivity, span)
   requestDraw()
+}
+
+function saveColors(): void {
+  for (const slider of colorSliders) saveNumber(slider.id, Number(slider.value))
+}
+
+for (const slider of colorSliders) {
+  const saved = loadNumber(slider.id, Number(slider.min), Number(slider.max))
+  if (saved !== null) slider.value = String(saved)
+  slider.addEventListener('input', applyColors)
+  slider.addEventListener('change', saveColors)
+}
+applyColors()
+
+ui.autoColor.addEventListener('click', () => {
+  const range = spectrogram.visibleRange()
+  if (!range) return
+  // El propio control limita los valores a su mínimo y máximo.
+  ui.sensitivity.value = String(Math.round(-range[0]))
+  ui.span.value = String(Math.round(range[1] + Number(ui.sensitivity.value)))
+  applyColors()
+  saveColors()
+})
+
+const showResetSize = () => (ui.resetSize.hidden = !resizers.some((resizer) => resizer.customized))
+const resizers = [ui.spectrumBox, ui.spectrogramBox].map((box) => new PlotResizer(box, showResetSize))
+
+function applyHeights(): void {
+  for (const resizer of resizers) resizer.setView(ui.view.value)
+  showResetSize()
+}
+applyHeights()
+ui.resetSize.addEventListener('click', () => {
+  for (const resizer of resizers) resizer.reset()
+  ui.view.focus()
 })
 ui.view.addEventListener('change', () => {
   const choice = ui.view.value
   ui.spectrumBox.hidden = choice === 'spectrogram'
   ui.spectrogramBox.hidden = ui.spectrogramControls.hidden = choice === 'spectrum'
   ;(ui.spectrumBox.hidden ? ui.spectrogramBox : ui.spectrumBox).append(ui.message)
+  applyHeights()
   setCursor(null)
 })
 

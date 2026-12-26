@@ -166,6 +166,59 @@ await Promise.all([
     await page.click('#marks-clear')
     assert.equal(await page.locator('#marks li').count(), 0)
   }),
+  scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 1000 } } }, async (page) => {
+    const height = (id) => page.locator(id).evaluate((e) => e.offsetHeight)
+    const drag = async (id, dy) => {
+      const b = await page.locator(`${id} .resizer`).boundingBox()
+      await page.mouse.move(b.x + b.width / 2, b.y + 7)
+      await page.mouse.down()
+      await page.mouse.move(b.x + b.width / 2, b.y + 7 + dy, { steps: 5 })
+      await page.mouse.up()
+    }
+    const before = [await height('#spectrum-box'), await height('#spectrogram-box')]
+    await drag('#spectrum-box', -80)
+    await drag('#spectrogram-box', 120)
+    assert.deepEqual([await height('#spectrum-box'), await height('#spectrogram-box')], [before[0] - 80, before[1] + 120])
+    await page.focus('#spectrum-box .resizer')
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await height('#spectrum-box'), before[0] - 60)
+    await drag('#spectrum-box', -900)
+    assert.equal(await height('#spectrum-box'), 150, 'altura mínima')
+    await page.selectOption('#view', 'spectrum')
+    assert.ok(await height('#spectrum-box') > 400, 'cada vista tiene su altura')
+    assert.ok(await page.locator('#reset-size').isHidden())
+
+    await page.reload()
+    assert.deepEqual([await height('#spectrum-box'), await height('#spectrogram-box')], [150, before[1] + 120])
+    await page.click('#mic')
+    await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent.includes('Hz'), null, { timeout: 8000 })
+    await page.waitForTimeout(2500)
+    await page.click('#pause')
+    await page.waitForTimeout(100)
+    const light = () => page.locator('#spectrogram').evaluate((c) => {
+      const d = c.getContext('2d').getImageData(c.width / 4, 30, c.width / 2, c.height - 70).data
+      let sum = 0
+      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2]
+      return sum
+    })
+    const set = async (id, value) => { await page.locator(id).fill(String(value)); await page.waitForTimeout(100); return light() }
+    const [low, high] = [await set('#sensitivity', 50), await set('#sensitivity', 110)]
+    assert.ok(high > low * 1.05, `más sensibilidad debe dar más color: ${low} → ${high}`)
+    const [narrow, wide] = [await set('#span', 25), await set('#span', 100)]
+    assert.ok(narrow > wide, 'menos rango debe dar más contraste')
+    await page.click('#auto-color')
+    const values = [await page.inputValue('#sensitivity'), await page.inputValue('#span')]
+    assert.notDeepEqual(values, ['110', '100'])
+    await page.waitForTimeout(100)
+    await shotFull(page, 'tamano')
+    await page.locator('#spectrogram-box .resizer').dblclick()
+    assert.equal(await height('#spectrogram-box'), before[1])
+    await page.click('#reset-size')
+    assert.equal(await height('#spectrum-box'), before[0])
+    await page.reload()
+    assert.deepEqual([await page.inputValue('#sensitivity'), await page.inputValue('#span')], values)
+    assert.equal(await height('#spectrum-box'), before[0])
+  }),
   scenario('móvil sin desbordamiento', { context: { viewport: { width: 375, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true } }, async (page) => {
     await page.tap('#tone')
     await page.waitForTimeout(1200)

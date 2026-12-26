@@ -5,8 +5,6 @@ import { drawBadge, drawFrequencyLabels, markX, observeSize, plotArea, type Plot
 
 /** Colores de menor a mayor nivel; la luminosidad siempre crece. */
 const STOPS = [[9, 16, 20], [18, 58, 74], [22, 122, 122], [92, 186, 110], [228, 214, 92], [255, 250, 214]]
-/** Decibelios entre el color más oscuro y el más claro. */
-const COLOR_SPAN_DB = 80
 /** Filas de imagen aproximadas para cualquier duración. */
 const IMAGE_ROWS = 480
 
@@ -33,6 +31,7 @@ export class SpectrogramView {
   private history: SpectrogramHistory | null = null
   private seconds = 30
   private floorDb = -100
+  private spanDb = 80
   private stale = true
   private painted = 0
   private rowsPerLine = 1
@@ -57,9 +56,16 @@ export class SpectrogramView {
     this.stale = true
   }
 
-  setFloor(db: number): void {
-    this.floorDb = db
+  /** `floorDb` es el nivel del color más oscuro; `spanDb`, lo que falta hasta el más claro. */
+  setColorRange(floorDb: number, spanDb: number): void {
+    this.floorDb = floorDb
+    this.spanDb = spanDb
     this.stale = true
+  }
+
+  /** Ruido de fondo y nivel más alto de lo que se ve, o null si no hay señal. */
+  visibleRange(): [number, number] | null {
+    return this.history?.levelRange(this.visibleRows(), 0.5, 0.999) ?? null
   }
 
   refreshTheme(): void {
@@ -131,7 +137,7 @@ export class SpectrogramView {
     this.line = new Uint8Array(history.columns)
     this.pixels = this.imageCtx.createImageData(history.columns, 1)
     for (let i = 0; i < 256; i++) {
-      const [r, g, b] = colorAt((byteToDb(i) - this.floorDb) / COLOR_SPAN_DB)
+      const [r, g, b] = colorAt((byteToDb(i) - this.floorDb) / this.spanDb)
       this.palette.set([r, g, b, 255], i * 4)
     }
     this.painted = 0
@@ -199,11 +205,11 @@ export class SpectrogramView {
     }
     // Escala de color, arriba a la derecha.
     const right = left + width
-    const high = `${Math.min(0, this.floorDb + COLOR_SPAN_DB)} dBFS`.replace('-', '−')
+    const high = `${Math.min(0, this.floorDb + this.spanDb)} dBFS`.replace('-', '−')
     ctx.fillText(high, right, 11 * ratio)
     const barWidth = 90 * ratio
     const barLeft = right - ctx.measureText(high).width - 6 * ratio - barWidth
-    const top0dB = Math.min(1, -this.floorDb / COLOR_SPAN_DB)
+    const top0dB = Math.min(1, -this.floorDb / this.spanDb)
     for (let i = 0; i < 30; i++) {
       ctx.fillStyle = `rgb(${colorAt((i / 29) * top0dB).join()})`
       ctx.fillRect(barLeft + (i * barWidth) / 30, 6 * ratio, barWidth / 30 + 1, 10 * ratio)

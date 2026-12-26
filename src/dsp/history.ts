@@ -65,6 +65,31 @@ export class SpectrogramHistory {
     }
   }
 
+  /**
+   * Niveles que dejan por debajo las fracciones `low` y `high` de lo captado en
+   * las últimas `rows` filas. No cuenta el silencio digital; null si solo hay eso.
+   */
+  levelRange(rows: number, low: number, high: number): [number, number] | null {
+    const counts = new Uint32Array(256)
+    let total = 0
+    for (let row = Math.max(0, this.count - this.capacity, this.count - Math.ceil(rows)); row < this.count; row++) {
+      const start = this.offset(row)
+      for (let x = 0; x < this.columns; x++) {
+        const value = this.data[start + x]
+        if (value === 0) continue
+        counts[value]++
+        total++
+      }
+    }
+    if (total === 0) return null
+    const levelBelow = (fraction: number) => {
+      let value = 0
+      for (let seen = 0; value < 255; value++) if ((seen += counts[value]) >= fraction * total) break
+      return byteToDb(value)
+    }
+    return [levelBelow(low), levelBelow(high)]
+  }
+
   private offset(row: number): number {
     return (row % (this.capacity + 1)) * this.columns
   }

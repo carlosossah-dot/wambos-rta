@@ -30,6 +30,16 @@ describe('SpectrogramHistory', () => {
     expect(h.levelDb(1, 0)).toBe(-80)
   })
 
+  it('levelRange mide el rango reciente sin contar el silencio', () => {
+    const h = new SpectrogramHistory(100, 1, 0.02)
+    expect(h.levelRange(50, 0.5, 0.99)).toBeNull()
+    h.push(new Float32Array(100).fill(-5))
+    h.push(Float32Array.from({ length: 100 }, (_, i) => (i < 50 ? -200 : i < 90 ? -80 : -30)))
+    expect(h.levelRange(1, 0.5, 0.99)).toEqual([-80, -30])
+    h.push(new Float32Array(100).fill(-200))
+    expect(h.levelRange(1, 0.5, 0.99)).toBeNull()
+  })
+
   it('maxRows combina filas', () => {
     const h = new SpectrogramHistory(2, 1, 0.02)
     h.push(row(-10, -50))

@@ -26,6 +26,13 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 Las marcas se guardan en el navegador. El audio y el espectrograma no: al detener la captura o recargar se conserva la hora de cada marca, pero ya no su punto en la gráfica.
 
+## Ajustes de las gráficas
+
+- **Altura:** arrastra el tirador bajo cada gráfica, o usa las flechas arriba y abajo con el tirador enfocado. Doble clic la restablece. Cada vista recuerda sus alturas.
+- **Sensibilidad:** el nivel más débil que se ve con color en el espectrograma.
+- **Rango de color:** decibelios entre el color más oscuro y el más claro; menos rango da más contraste.
+- **Ajuste automático:** elige los dos valores según lo que se ve en ese momento.
+
 ## Cómo mide
 
 - Ventana Hann, avance de 1024 muestras y FFT de 4096, 8192 o 16384. A 48 kHz son 11,7, 5,9 o 2,9 Hz por bin.

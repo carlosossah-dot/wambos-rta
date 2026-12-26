@@ -44,6 +44,8 @@
           aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
           aria-describedby="plot-help"></canvas>
         <p id="message">Inicia el micrófono para ver el espectro. El audio se analiza en tu navegador y no se envía ni se graba.</p>
+        <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura del espectro"
+          title="Arrastra para cambiar la altura. Doble clic para restablecerla."></div>
       </div>
       <p id="plot-help" class="hidden">Usa las flechas para mover el cursor, Re Pág y Av Pág para saltar una octava, Entrar para añadir una marca y Escape para quitar el cursor.</p>
 
@@ -51,6 +53,8 @@
         <canvas id="spectrogram" tabindex="0" role="slider" aria-label="Cursor de frecuencia en el espectrograma"
           aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
           aria-describedby="plot-help"></canvas>
+        <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura del espectrograma"
+          title="Arrastra para cambiar la altura. Doble clic para restablecerla."></div>
       </div>
 
       <div class="controls">
@@ -64,6 +68,7 @@
               <option value="spectrogram">Espectrograma</option>
             </select>
           </label>
+          <button id="reset-size" type="button" hidden>Restablecer tamaño</button>
         </div>
         <div class="group">
           <button id="tone" type="button">Probar con un tono</button>
@@ -101,9 +106,13 @@
               <option value="60">60 s</option>
             </select>
           </label>
-          <label>Color desde <output id="floor-value" for="floor">−100 dBFS</output>
-            <input id="floor" type="range" min="-120" max="-40" step="5" value="-100" />
+          <label title="Más sensibilidad muestra sonidos más débiles.">Sensibilidad <output id="sensitivity-value" for="sensitivity"></output>
+            <input id="sensitivity" type="range" min="40" max="120" step="1" value="100" />
           </label>
+          <label title="Un rango menor da más contraste.">Rango de color <output id="span-value" for="span"></output>
+            <input id="span" type="range" min="20" max="100" step="1" value="80" />
+          </label>
+          <button id="auto-color" type="button" disabled title="Ajusta los colores a lo que se ve ahora en el espectrograma.">Ajuste automático</button>
         </div>
       </div>
 

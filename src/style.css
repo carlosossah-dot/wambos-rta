@@ -73,7 +73,7 @@ main {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   padding-top: 12px;
 }
 
@@ -142,6 +142,39 @@ canvas {
   background: var(--surface);
   text-align: center;
   pointer-events: none;
+}
+
+.resizer {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 -14px;
+  height: 14px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.resizer::before {
+  content: '';
+  position: absolute;
+  inset: 5px calc(50% - 28px);
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.6;
+}
+
+.resizer:is(:hover, :active, :focus-visible)::before {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.resizer:focus-visible {
+  outline-offset: -2px;
+}
+
+#sensitivity-value,
+#span-value {
+  display: inline-block;
+  min-width: 62px;
 }
 
 #spectrogram {

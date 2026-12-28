@@ -32,6 +32,8 @@ export class SpectrumView {
   private readonly ctx: CanvasRenderingContext2D
   private readonly grid = document.createElement('canvas')
   private area: PlotArea = plotArea(1, 1, 1)
+  /** Puntos de la curva: uno por píxel físico, o cada dos si son tan pequeños que no se nota. */
+  private columns = 1
   private levels = new Float32Array(1)
   private peaks = new Float32Array(1)
   private map: ColumnMap | null = null
@@ -68,15 +70,15 @@ export class SpectrumView {
   private updateReferenceLines(): void {
     this.legend = null
     for (const reference of this.references) {
-      const levels = resampleCurve(reference.item.curve, this.area.width).map((db, x) => db + this.columnWeights[x])
+      const levels = resampleCurve(reference.item.curve, this.columns).map((db, x) => db + this.columnWeights[x])
       reference.line = this.trace(levels)
     }
   }
 
   private updateColumnWeights(): void {
-    const { width } = this.area
-    this.columnWeights = Float32Array.from({ length: width }, (_, x) =>
-      weightingDb(this.weighting, unitToHz((x + 0.5) / width)),
+    const { columns } = this
+    this.columnWeights = Float32Array.from({ length: columns }, (_, x) =>
+      weightingDb(this.weighting, unitToHz((x + 0.5) / columns)),
     )
     this.updateReferenceLines()
   }
@@ -106,8 +108,8 @@ export class SpectrumView {
     if (bands || !data?.hasData) {
       this.map = null
     } else {
-      if (this.map?.columns !== width || this.map.sampleRate !== data.sampleRate || this.map.fftSize !== data.fftSize) {
-        this.map = new ColumnMap(width, data.sampleRate, data.fftSize)
+      if (this.map?.columns !== this.columns || this.map.sampleRate !== data.sampleRate || this.map.fftSize !== data.fftSize) {
+        this.map = new ColumnMap(this.columns, data.sampleRate, data.fftSize)
       }
       this.reduce(this.map, data.average, this.levels)
     }
@@ -119,7 +121,7 @@ export class SpectrumView {
       const line = this.trace(this.levels)
       const shape = new Path2D(line)
       const end = this.levels.indexOf(-Infinity)
-      shape.lineTo(left + (end === -1 ? width : end), top + height)
+      shape.lineTo(left + (end === -1 ? width : (end * width) / this.columns), top + height)
       shape.lineTo(left, top + height)
       ctx.lineJoin = 'round'
       ctx.fillStyle = this.fill
@@ -157,15 +159,16 @@ export class SpectrumView {
     this.canvas.width = this.grid.width = width
     this.canvas.height = this.grid.height = height
     this.area = plotArea(width, height, ratio)
-    this.levels = new Float32Array(this.area.width)
-    this.peaks = new Float32Array(this.area.width)
+    this.columns = Math.ceil(this.area.width / (ratio >= 2 ? 2 : 1))
+    this.levels = new Float32Array(this.columns)
+    this.peaks = new Float32Array(this.columns)
     this.map = null
     this.updateColumnWeights()
     this.refreshTheme()
   }
 
   private column(hz: number): number {
-    return Math.min(this.area.width - 1, Math.max(0, Math.floor(hzToUnit(hz) * this.area.width)))
+    return Math.min(this.columns - 1, Math.max(0, Math.floor(hzToUnit(hz) * this.columns)))
   }
 
   private y(db: number): number {
@@ -175,8 +178,9 @@ export class SpectrumView {
 
   private trace(values: Float32Array): Path2D {
     const path = new Path2D()
-    const { left } = this.area
-    for (let x = 0; x < values.length && values[x] !== -Infinity; x++) path.lineTo(left + x + 0.5, this.y(values[x]))
+    const step = this.area.width / this.columns
+    const left = this.area.left + step / 2
+    for (let x = 0; x < values.length && values[x] !== -Infinity; x++) path.lineTo(left + x * step, this.y(values[x]))
     return path
   }
 
@@ -299,8 +303,8 @@ export class SpectrumView {
   private drawCursor(): void {
     if (this.cursorHz === null) return
     const { ctx } = this
-    const { ratio, left, top, height } = this.area
-    const x = left + this.column(this.cursorHz) + 0.5
+    const { ratio, left, top, width, height } = this.area
+    const x = left + ((this.column(this.cursorHz) + 0.5) * width) / this.columns
     ctx.strokeStyle = this.colors.cursor
     ctx.lineWidth = ratio
     ctx.globalAlpha = 0.55

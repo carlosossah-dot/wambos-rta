@@ -4,6 +4,11 @@ import type { Weighting } from './dsp/weighting'
 const one = new Intl.NumberFormat('es', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const two = new Intl.NumberFormat('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
+/** Escribe solo si cambia: aunque el texto sea el mismo, el navegador recalcularía la página. */
+export function setText(element: Element, text: string): void {
+  if (element.textContent !== text) element.textContent = text
+}
+
 export function formatHz(hz: number): string {
   return hz < 1000 ? `${one.format(hz)}\u00a0Hz` : `${two.format(hz / 1000)}\u00a0kHz`
 }

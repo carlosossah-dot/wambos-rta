@@ -27,13 +27,22 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 `dist/` es un sitio estático con rutas relativas: funciona en la raíz de un dominio o en una subcarpeta. Súbelo a cualquier alojamiento estático (Cloudflare Pages, Netlify, GitHub Pages) con `npm run build` como comando y `dist` como carpeta de salida. **Tiene que servirse por HTTPS**: sin él, el navegador bloquea el micrófono.
 
-Los ajustes (vista, tipo de espectro, ponderación, picos, suavizado, FFT, duración, colores y tema) se conservan en el navegador.
+Los ajustes (micrófono y canal, vista, tipo de espectro, ponderación, picos, suavizado, FFT, duración, colores y tema) se conservan en el navegador.
 
 ## Configuración, marcas y referencias
 
 **Configuración**, arriba a la derecha, abre una ventana con la vista, el tema y los ajustes de las gráficas. No bloquea la página: puedes ver el efecto de cada cambio y seguir usando las gráficas. Se cierra con la X, con Escape o con el mismo botón. En el móvil ocupa toda la pantalla.
 
 **Marcas y referencias** abre u oculta un panel lateral con las dos listas. Al principio está cerrado; después se recuerda cómo se dejó. Pulsar una marca en la gráfica también lo abre. En el móvil y en ventanas de menos de 900 px no hay panel: las listas aparecen debajo de las gráficas.
+
+## Micrófono y canal
+
+En **Configuración > Entrada** se elige el micrófono y, si tiene varios canales, cuál medir. Los nombres aparecen después de iniciar el micrófono por primera vez, y los canales, mientras mide.
+
+- **Mezcla de 1 y 2** promedia los dos primeros canales. Si el micrófono está conectado a uno solo, elige ese canal: la mezcla lo mediría 6 dB más bajo.
+- Al cambiar de micrófono, el canal vuelve a la mezcla.
+- Si el micrófono elegido no está conectado, la app avisa y no mide con otro.
+- En pausa no se puede cambiar la entrada.
 
 ## Maximizar
 

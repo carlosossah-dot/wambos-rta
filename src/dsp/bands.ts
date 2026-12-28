@@ -1,4 +1,5 @@
 import { powerToDb } from './analyzer'
+import { Decimator, FACTOR, PASSBAND } from './decimator'
 import { PeakTracker } from './peaks'
 
 /** Nombres normalizados de las bandas, en Hz. */
@@ -102,7 +103,15 @@ export class ThirdOctaveBands {
   private readonly usable: number
   private readonly coefficients = new Float64Array(FILTERS * SECTIONS * 2)
   private readonly gains = new Float64Array(FILTERS)
+  /**
+   * Los graves no necesitan todas las muestras: cada grupo de bandas trabaja con 1, 1/4 o
+   * 1/16 de ellas. Aquí está la primera banda de cada grupo, del más lento al más rápido;
+   * siempre par, porque se calculan por parejas.
+   */
+  private readonly starts: number[]
+  private readonly decimators = [new Decimator(), new Decimator()]
   private readonly state = new Float64Array(FILTERS * SECTIONS * 2)
+  /** Media cuadrática de cada banda en el último bloque. */
   private readonly sums = new Float64Array(FILTERS)
   private readonly average = new Float64Array(BAND_COUNT)
   /** Segundos que le faltan a cada banda para volver a medir tras un corte. */
@@ -112,11 +121,18 @@ export class ThirdOctaveBands {
   constructor(sampleRate: number) {
     this.sampleRate = sampleRate
     const limit = 0.49 * sampleRate
+    const below = (rate: number) => {
+      let band = 0
+      while (band < BAND_COUNT && bandHigh(band) <= PASSBAND * rate) band++
+      return band - (band % 2)
+    }
+    this.starts = [0, below(sampleRate / FACTOR), below(sampleRate)]
     let usable = 0
     // A 44,1 kHz la banda de 20 kHz se recorta un poco por arriba.
     for (; usable < BAND_COUNT && bandCenter(usable) * 1.05 < limit; usable++) {
+      const rate = sampleRate / (usable < this.starts[1] ? FACTOR ** 2 : usable < this.starts[2] ? FACTOR : 1)
       this.gains[usable] = design(
-        bandLow(usable), Math.min(limit, bandHigh(usable)), bandCenter(usable), sampleRate, this.coefficients, usable * SECTIONS * 2,
+        bandLow(usable), Math.min(limit, bandHigh(usable)), bandCenter(usable), rate, this.coefficients, usable * SECTIONS * 2,
       )
     }
     this.usable = usable
@@ -129,6 +145,7 @@ export class ThirdOctaveBands {
   /** Tras un corte en el audio: cada banda conserva su nivel hasta que su filtro se asienta. */
   discardPending(): void {
     this.state.fill(0)
+    for (const decimator of this.decimators) decimator.reset()
     for (let band = 0; band < BAND_COUNT; band++) {
       this.settling[band] = SETTLE_BANDWIDTHS / (bandHigh(band) - bandLow(band))
     }
@@ -143,18 +160,24 @@ export class ThirdOctaveBands {
     for (let band = 0; band < this.usable; band++) this.peaks[band] = powerToDb(this.tracker.values[band])
   }
 
+  /** El bloque debe medir un múltiplo de 16 muestras. */
   push(block: Float32Array): void {
     const { average, level, settling } = this
     const blockSeconds = block.length / this.sampleRate
     const keep = Math.exp(-blockSeconds / this.seconds)
-    for (let band = 0; band < this.usable; band += 2) this.filterPair(block, band)
+    const { starts, usable } = this
+    const quarter = this.decimators[0].process(block)
+    const sixteenth = this.decimators[1].process(quarter)
+    for (let band = 0; band < usable; band += 2) {
+      this.filterPair(band < starts[1] ? sixteenth : band < starts[2] ? quarter : block, band)
+    }
     for (let band = 0; band < this.usable; band++) {
       if (settling[band] > 0) {
         settling[band] -= blockSeconds
         continue
       }
       // El doble de la media cuadrática de un seno es su amplitud al cuadrado.
-      average[band] = keep * average[band] + (1 - keep) * ((2 * this.sums[band]) / block.length)
+      average[band] = keep * average[band] + (1 - keep) * 2 * this.sums[band]
       level[band] = powerToDb(average[band])
     }
     this.hasData = true
@@ -217,7 +240,7 @@ export class ThirdOctaveBands {
     z[at + 11] = q5
     // En silencio, los restos diminutos harían muy lento el cálculo.
     for (let s = at; s < at + SECTIONS * 4; s++) if (Math.abs(z[s]) < 1e-30) z[s] = 0
-    sums[band] = sumA
-    sums[band + 1] = sumB
+    sums[band] = sumA / block.length
+    sums[band + 1] = sumB / block.length
   }
 }

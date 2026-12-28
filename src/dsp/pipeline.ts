@@ -45,6 +45,8 @@ export class SpectrumPipeline {
    */
   private readonly highPass: HighPass
   private readonly audibleRing: RingBuffer
+  private readonly audibleHopSeconds: number
+  private audibleKeep = 0
   private readonly audiblePower: Float64Array
   private readonly audibleAverage: Float64Array
   private audible = new Float32Array(0)
@@ -61,7 +63,10 @@ export class SpectrumPipeline {
     this.analyzer = new SpectrumAnalyzer(options.fftSize)
     this.ring = new RingBuffer(options.fftSize, options.hop)
     this.highPass = new HighPass(MIN_HZ, options.sampleRate)
-    this.audibleRing = new RingBuffer(options.fftSize, options.hop)
+    // El total se lee unas 8 veces por segundo: con ventanas solapadas a la mitad sobra.
+    const audibleHop = Math.max(options.hop, Math.min(4096, options.fftSize / 2))
+    this.audibleHopSeconds = audibleHop / options.sampleRate
+    this.audibleRing = new RingBuffer(options.fftSize, audibleHop)
     this.window = new Float32Array(options.fftSize)
     const bins = this.analyzer.binCount
     this.power = new Float64Array(bins)
@@ -90,6 +95,7 @@ export class SpectrumPipeline {
 
   setSmoothing(seconds: number): void {
     this.keep = seconds > 0 ? Math.exp(-this.hopSeconds / seconds) : 0
+    this.audibleKeep = seconds > 0 ? Math.exp(-this.audibleHopSeconds / seconds) : 0
   }
 
   push(block: Float32Array): void {
@@ -123,9 +129,7 @@ export class SpectrumPipeline {
     this.tracker.reset(this.average)
   }
 
-  private smooth(power: Float64Array, average: Float64Array, started: boolean): void {
-    // El primer espectro entra directo, sin subir desde el silencio.
-    const keep = started ? this.keep : 0
+  private smooth(power: Float64Array, average: Float64Array, keep: number): void {
     for (let k = 0; k < average.length; k++) {
       // Se promedia potencia, no dB: así el ruido no se subestima.
       const value = keep * average[k] + (1 - keep) * power[k]
@@ -136,14 +140,15 @@ export class SpectrumPipeline {
 
   private readonly updateAudible = (): void => {
     this.analyzer.power(this.window, this.audiblePower)
-    this.smooth(this.audiblePower, this.audibleAverage, this.hasAudible)
+    this.smooth(this.audiblePower, this.audibleAverage, this.hasAudible ? this.audibleKeep : 0)
     this.hasAudible = true
   }
 
   private readonly update = (): void => {
     const { power, average } = this
     this.analyzer.power(this.window, power)
-    this.smooth(power, average, this.hasData)
+    // El primer espectro entra directo, sin subir desde el silencio.
+    this.smooth(power, average, this.hasData ? this.keep : 0)
     this.tracker.update(average, this.hopSeconds, this.peakFallDbPerSecond)
     this.hasData = true
     this.spectra++

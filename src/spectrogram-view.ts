@@ -35,6 +35,8 @@ export class SpectrogramView {
   /** Etiquetas y escala de color: solo se rehacen al cambiar tamaño, tema o ajustes. */
   private readonly axes = document.createElement('canvas')
   private axesStale = true
+  /** Marcas y cursor se salen un poco de la imagen: tras dibujarlos hay que limpiar también los márgenes. */
+  private overflowed = true
   private readonly palette = new Uint8ClampedArray(256 * 4)
   private area: PlotArea = plotArea(1, 1, 1)
   private history: SpectrogramHistory | null = null
@@ -152,7 +154,9 @@ export class SpectrogramView {
     // Oculta: las filas nuevas se pintan al volver a mostrarla.
     if (this.canvas.clientWidth === 0) return
     const { ctx, area } = this
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    // Al desplazarse solo cambia la imagen: los márgenes con los ejes se dejan como están.
+    const margins = this.axesStale || this.overflowed
+    if (margins) ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
     ctx.fillStyle = `rgb(${STOPS[0].join()})`
     ctx.fillRect(area.left, area.top, area.width, area.height)
     if (history) {
@@ -160,7 +164,8 @@ export class SpectrogramView {
       this.copyImage(history)
     }
     if (this.axesStale) this.drawAxes()
-    ctx.drawImage(this.axes, 0, 0)
+    if (margins) ctx.drawImage(this.axes, 0, 0)
+    this.overflowed = marks.length > 0 || this.cursorHz !== null
     this.drawMarks(marks)
     this.drawCursor()
   }

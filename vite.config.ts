@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { minifySync, type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -21,6 +21,22 @@ function compact(name: string, text: string): string {
     .replace(/\s*\n\s*/g, '\n')
 }
 
+/** Mete el CSS en la página: así se pinta sin esperar a otra descarga. */
+function inlineCss(outDir: string): void {
+  const page = join(outDir, 'index.html')
+  const html = readFileSync(page, 'utf8').replace(/<link rel="stylesheet"[^>]*href="\.\/(assets\/[^"]+\.css)"[^>]*>/, (_, file) => {
+    const css = readFileSync(join(outDir, file), 'utf8').trim()
+    rmSync(join(outDir, file))
+    // Las fuentes están junto al CSS, en assets/.
+    return `<style>${css.replaceAll('url(./', 'url(./assets/')}</style>`
+  })
+  if (!html.includes('<style>')) throw new Error('No se encontró el CSS de la página')
+  writeFileSync(page, html)
+}
+
+/** El sistema guarda los iconos al instalar, y la licencia no hace falta para medir. */
+const ONLINE_ONLY = /\.png$|\.txt$/
+
 /** Genera dist/sw.js con la lista de archivos y una versión que cambia solo si cambia el contenido. */
 function offline(): Plugin {
   let outDir = ''
@@ -31,6 +47,7 @@ function offline(): Plugin {
       outDir = join(config.root, config.build.outDir)
     },
     closeBundle() {
+      inlineCss(outDir)
       const template = readFileSync(new URL('./src/sw.js', import.meta.url), 'utf8')
       const hash = createHash('sha256').update(template)
       const files = readdirSync(outDir, { recursive: true, encoding: 'utf8' })
@@ -43,7 +60,7 @@ function offline(): Plugin {
         writeFileSync(path, compact(file, readFileSync(path, 'utf8')))
       }
       for (const file of files) hash.update(file).update(readFileSync(join(outDir, file)))
-      const urls = files.map((file) => (file === 'index.html' ? './' : `./${file}`))
+      const urls = files.filter((file) => !ONLINE_ONLY.test(file)).map((file) => (file === 'index.html' ? './' : `./${file}`))
       writeFileSync(
         join(outDir, 'sw.js'),
         minifyJs(

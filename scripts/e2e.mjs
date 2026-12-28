@@ -195,6 +195,73 @@ scenario('aviso cuando deja de llegar audio', { tone: true }, async (page) => {
     await waitStatus('Micrófono a')
     assert.equal(await page.locator('#notice').textContent(), '')
 })
+scenario('entrada: elegir micrófono', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 760 } } }, async (page) => {
+    const running = () => page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Micrófono a'))
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('wambos-rta-input')))
+    const chosen = () => page.locator('#input-device').evaluate((s) => s.selectedOptions[0].text)
+    await page.click('#mic')
+    await running()
+    await page.waitForFunction(() => document.querySelectorAll('#input-device option').length > 2)
+    const names = await page.locator('#input-device option').allTextContents()
+    assert.equal(names[0], 'Predeterminado del sistema')
+    // Cambiar mientras mide reinicia la captura con el nuevo.
+    await configure(page, () => page.selectOption('#input-device', { label: names[2] }))
+    await page.waitForFunction((name) => document.querySelector('#input-info').textContent === `En uso: ${name}.`, names[2])
+    await configure(page, () => shot(page, 'entrada'))
+    await page.click('#pause')
+    assert.ok(await page.locator('#input-device').isDisabled(), 'en pausa borraría la gráfica')
+    await page.reload()
+    assert.equal(await chosen(), names[2])
+
+    // Con otro identificador pero el mismo nombre, lo encuentra y lo actualiza.
+    const { id } = await saved()
+    await page.evaluate((label) => localStorage.setItem('wambos-rta-input', JSON.stringify({ id: 'viejo', label, channel: 0 })), names[2])
+    await page.reload()
+    await page.click('#mic')
+    await running()
+    assert.equal((await saved()).id, id)
+    assert.match(await page.locator('#input-info').textContent(), new RegExp(names[2]))
+
+    // Si no está conectado lo dice, en vez de medir con otro.
+    await page.evaluate(() => localStorage.setItem('wambos-rta-input', JSON.stringify({ id: 'viejo', label: 'Interfaz USB', channel: 2 })))
+    await page.reload()
+    await page.click('#mic')
+    await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('El micrófono elegido no está conectado'))
+    assert.equal(await chosen(), 'Interfaz USB (no conectado)')
+    await choose(page, '#input-device', '')
+    await page.click('#mic')
+    await running()
+})
+scenario('entrada: elegir canal', { context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
+    // Interfaz estéreo con el micrófono solo en el canal 2.
+    await page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const context = new AudioContext()
+        const output = context.createMediaStreamDestination()
+        const merger = new ChannelMergerNode(context, { numberOfInputs: 2 })
+        const oscillator = new OscillatorNode(context, { frequency: 1000 })
+        oscillator.connect(new GainNode(context, { gain: 0.5 })).connect(merger, 0, 1)
+        merger.connect(output)
+        oscillator.start()
+        return output.stream
+      }
+    })
+    const level = async () => (await page.waitForTimeout(1200), number(await text(page, 'dominant-db')))
+    await startTone(page)
+    assert.deepEqual(await page.locator('#input-channel option').allTextContents(), ['Mezcla de 1 y 2', 'Canal 1', 'Canal 2'])
+    assert.ok(Math.abs((await level()) + 12.04) < 0.15, `mezcla: ${await text(page, 'dominant-db')}`)
+    await choose(page, '#input-channel', '2')
+    assert.ok(Math.abs((await level()) + 6.02) < 0.15, `canal 2: ${await text(page, 'dominant-db')}`)
+    await choose(page, '#input-channel', '1')
+    await page.waitForFunction(() => document.querySelector('#dominant-hz').textContent === '—', null, { timeout: 5000 })
+    await choose(page, '#input-channel', '2')
+    // Se recuerda al volver a iniciar.
+    await page.click('#mic')
+    assert.ok(await page.locator('#input-channel').isDisabled())
+    await startTone(page)
+    assert.equal(await page.inputValue('#input-channel'), '2')
+    assert.ok(Math.abs((await level()) + 6.02) < 0.15)
+})
 scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const box = async (id) => page.locator(id).boundingBox()
     // Posición de una frecuencia y brillo del espectrograma en ese punto.
@@ -941,7 +1008,7 @@ scenario('ventana de configuración', { tone: true, panel: false, context: { vie
   assert.ok(await dialog.isVisible())
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
   assert.equal(await focused(page), 'settings-close')
-  assert.equal(await page.locator('#settings select, #settings input').count(), 10)
+  assert.equal(await page.locator('#settings select, #settings input').count(), 12)
   assert.equal(await page.locator('#panel :is(select, input)').count(), 0, 'el panel queda solo para las listas')
   await page.waitForTimeout(500)
   await shot(page, 'configuracion')

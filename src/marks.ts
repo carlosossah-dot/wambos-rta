@@ -1,7 +1,7 @@
 import { announce } from './announce'
 import { MAX_HZ, MIN_HZ } from './dsp/scale'
 import { isWeighting, type Weighting } from './dsp/weighting'
-import { formatDb, formatHz } from './format'
+import { formatDb, formatHz, setText } from './format'
 
 export interface Mark {
   id: number
@@ -110,7 +110,7 @@ export class MarkList {
       const level = levelAt(mark.hz)
       const live = this.live.get(mark.id)!
       if (live.label.data !== label) live.label.data = label
-      live.value.textContent = level === null ? '—' : formatDb(level, weighting)
+      setText(live.value, level === null ? '—' : formatDb(level, weighting))
     }
   }
 

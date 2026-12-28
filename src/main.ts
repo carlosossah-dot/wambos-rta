@@ -1,6 +1,7 @@
 import { announce } from './announce'
 import { AudioEngine, BLOCK_SIZE, type EngineState } from './audio/engine'
 import { ERROR_TEXT } from './audio/errors'
+import { InputPicker } from './input-picker'
 import { setupCollapsible } from './collapsible'
 import { BAND_COUNT, BAND_NAMES, ThirdOctaveBands, bandAt, bandCenter } from './dsp/bands'
 import { findDominant } from './dsp/dominant'
@@ -8,7 +9,7 @@ import { SpectrogramHistory } from './dsp/history'
 import { SpectrumPipeline } from './dsp/pipeline'
 import { ColumnMap, MAX_HZ, MIN_HZ, levelAt } from './dsp/scale'
 import { binWeights, isWeighting, weightingDb, type Weighting } from './dsp/weighting'
-import { formatBand, formatDate, formatDb, formatDifference, formatExactHz, formatHz, formatSeconds } from './format'
+import { formatBand, formatDate, formatDb, formatDifference, formatExactHz, formatHz, formatSeconds, setText } from './format'
 import { MarkList, markOrigin, type Mark } from './marks'
 import { setupPanel } from './panel'
 import { setupMaximize } from './maximize'
@@ -165,15 +166,15 @@ function updateReadouts(): void {
   const found =
     pipeline?.hasData &&
     findDominant(pipeline.level, pipeline.sampleRate, pipeline.fftSize, DOMINANT_THRESHOLD_DB, dominant, weights)
-  ui.dominantHz.textContent = found ? formatExactHz(dominant.hz) : '—'
-  ui.dominantDb.textContent = found ? formatDb(dominant.db, weighting) : ''
+  setText(ui.dominantHz, found ? formatExactHz(dominant.hz) : '—')
+  setText(ui.dominantDb, found ? formatDb(dominant.db, weighting) : '')
 
-  ui.total.textContent = pipeline?.hasData ? formatDb(pipeline.totalDb(weights), weighting) : '—'
+  setText(ui.total, pipeline?.hasData ? formatDb(pipeline.totalDb(weights), weighting) : '—')
   ui.markDominant.disabled = ui.markMaximized.disabled = !found
 
   const hz = view.cursorHz
-  ui.cursorHz.textContent = hz === null ? '—' : cursorName(hz)
-  ui.cursorDb.textContent = cursorDetail()
+  setText(ui.cursorHz, hz === null ? '—' : cursorName(hz))
+  setText(ui.cursorDb, cursorDetail())
   marks.updateLevels(bandMode() ? 'Banda ahora ' : 'Ahora ', weighting, (hz) => (bandMode() ? bandLevel(hz) : pointLevel(hz)))
 }
 
@@ -306,6 +307,18 @@ const engine = new AudioEngine(
     audioStale = true
     requestFrame()
   },
+  (count) => input.setChannels(count),
+)
+
+const input = new InputPicker(
+  { device: byId<HTMLSelectElement>('input-device'), channel: byId<HTMLSelectElement>('input-channel'), info: byId('input-info') },
+  () => {
+    if (isActive()) void engine.start(input.choice)
+  },
+  () => {
+    cancelRecording() // una referencia no promedia dos canales
+    engine.setChannel(input.choice.channel)
+  },
 )
 
 /** Lo que llega ahora no sigue a lo anterior: ni la FFT ni los filtros deben mezclarlo. */
@@ -362,13 +375,14 @@ function renderState(): void {
   ui.pause.textContent = paused ? 'Reanudar' : 'Pausar'
   // Cambiar la FFT exige audio nuevo y borraría la gráfica congelada.
   ui.fftSize.disabled = paused
+  input.setState(state, paused)
   renderReference()
   ui.autoColor.disabled = ui.autoColorMaximized.disabled = state.kind !== 'running'
 }
 
 ui.mic.addEventListener('click', () => {
   if (isActive()) engine.stop()
-  else void engine.start()
+  else void engine.start(input.choice)
 })
 ui.pause.addEventListener('click', () => {
   paused = !paused

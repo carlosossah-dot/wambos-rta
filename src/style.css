@@ -1,16 +1,19 @@
 :root {
   color-scheme: light;
-  --bg: #eef2f1;
-  --surface: #ffffff;
-  --text: #14211f;
-  --muted: #526460;
-  --line: #c4cfcc;
-  --accent: #0b6f60;
+  /* Chasis gris y, dentro, pantallas. El color se reserva para la señal y para la captura (rojo). */
+  --bg: #d6d9db;
+  --surface: #eceeef;
+  --screen: #fbfcfc;
+  --text: #15181a;
+  --muted: #4a5257;
+  --line: #b2b8bc;
+  --edge: #70787e;
+  --accent: #15181a;
   --on-accent: #ffffff;
   --trace: #0b7a69;
   --fill-top: rgb(11 122 105 / 0.42);
   --fill-bottom: rgb(11 122 105 / 0.06);
-  --error: #b3261e;
+  --error: #a81f17;
   --stop: #b3261e;
   --peak: #b4550a;
   --ref-0: #c4125f;
@@ -21,23 +24,25 @@
   --ref-5: #4a5560;
   --mark: #7a3fb0;
   --on-mark: #ffffff;
-  --grid: #d3dcda;
-  --grid-minor: #ebf0ef;
+  --grid: #d5d9db;
+  --grid-minor: #eceeef;
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0d1413;
-  --surface: #121c1a;
-  --text: #e4edeb;
-  --muted: #94a8a3;
-  --line: #33433f;
-  --accent: #35c9b0;
-  --on-accent: #06211c;
+  --bg: #25282b;
+  --surface: #32363a;
+  --screen: #0c0e0f;
+  --text: #f1f3f4;
+  --muted: #a9b0b5;
+  --line: #43484d;
+  --edge: #6d757b;
+  --accent: #f1f3f4;
+  --on-accent: #15181a;
   --trace: #3fd3ba;
   --fill-top: rgb(63 211 186 / 0.4);
   --fill-bottom: rgb(63 211 186 / 0.04);
-  --error: #ff9d92;
+  --error: #ffa197;
   --stop: #d93a30;
   --peak: #f0a04b;
   --ref-0: #ff5fa2;
@@ -48,8 +53,23 @@
   --ref-5: #cfd8df;
   --mark: #cfa4f5;
   --on-mark: #240c3a;
-  --grid: #2a3835;
-  --grid-minor: #1a2523;
+  --grid: #2b2f32;
+  --grid-minor: #191c1e;
+}
+
+/* B612: la letra que Airbus encargó para las pantallas de cabina. Va incluida para usarse sin conexión. */
+@font-face {
+  font-family: B612;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/b612-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: B612;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/b612-latin-700-normal.woff2') format('woff2');
 }
 
 * {
@@ -65,7 +85,8 @@ body {
     max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.4 system-ui, sans-serif;
+  font: 14px/1.45 B612, system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /*
@@ -86,6 +107,12 @@ body {
     inset: 0 0 auto;
     height: calc(12px + env(safe-area-inset-top));
     background: var(--bg);
+  }
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
   }
 }
 
@@ -155,8 +182,13 @@ main:focus-visible {
 }
 
 h1 {
-  font-size: 18px;
-  font-weight: 650;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+h2,
+h3 {
+  text-wrap: balance;
 }
 
 #status {
@@ -166,7 +198,7 @@ h1 {
 
 #status.error {
   color: var(--error);
-  font-weight: 550;
+  font-weight: 700;
 }
 
 main {
@@ -176,15 +208,15 @@ main {
 
 main,
 .stage,
+.plots,
 .panel-body {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-/* Las listas y los controles se adaptan al ancho de su panel, no al de la ventana. */
-#panel,
-#settings {
+/* Las listas se adaptan al ancho del panel, no al de la ventana. */
+#panel {
   container-type: inline-size;
 }
 
@@ -228,45 +260,73 @@ footer {
   color: var(--muted);
 }
 
-.readouts {
+/* Lecturas y botones de captura, encima de las gráficas. */
+.bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 48px;
+  align-items: center;
+  gap: 12px 24px;
 }
 
-.readouts > div {
-  min-width: 250px;
-}
-
-/* Ancho fijo, no según el texto: así mover el cursor no cambia de línea las lecturas. */
-.readouts > div:last-child {
-  flex: 1 1 440px;
+.readouts {
+  flex: 1 1 640px;
+  display: flex;
+  gap: 32px;
   min-width: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.readouts > div:last-child dd {
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Anchos fijos, no según el texto: así un número más largo no mueve los demás. */
+.readouts > div {
+  flex: none;
+  width: 122px;
+}
+
+.readouts > .dominant {
+  width: 366px;
+}
+
+.readouts > .cursor {
+  flex: 1;
+  width: auto;
+  min-width: 0;
 }
 
 dt {
   color: var(--muted);
   font-size: 13px;
+  line-height: 17px;
 }
 
 dd {
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.dominant dd {
+  font-size: 40px;
+  line-height: 45px;
+  letter-spacing: -0.02em;
 }
 
 .level {
-  margin-left: 6px;
   color: var(--muted);
+  font-size: 14px;
+  letter-spacing: 0;
+}
+
+.dominant .level {
+  margin-left: 4px;
   font-size: 17px;
-  font-weight: 500;
+}
+
+.cursor .level {
+  display: block;
+  height: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 17px;
 }
 
 .plot {
@@ -274,8 +334,8 @@ dd {
   /* Depende de la ventana y no de la lista de marcas: añadir una no mueve las gráficas. */
   height: max(230px, (100dvh - 400px) / 2);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  border-radius: 4px;
+  background: var(--screen);
 }
 
 #spectrum-box:has(~ #spectrogram-box[hidden]),
@@ -284,11 +344,13 @@ dd {
 }
 
 canvas {
+  /* Lo dibujado toma como fondo el de la pantalla, no el del chasis. */
+  --surface: var(--screen);
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  border-radius: 7px;
+  border-radius: 3px;
   cursor: crosshair;
   touch-action: pan-y;
 }
@@ -419,12 +481,6 @@ canvas {
   outline-offset: -2px;
 }
 
-#sensitivity-value,
-#span-value {
-  display: inline-block;
-  min-width: 62px;
-}
-
 #spectrogram {
   /* El fondo de la cascada es oscuro en los dos temas. */
   --mark: #dcb8fa;
@@ -439,16 +495,28 @@ canvas {
 
 .controls {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 14px 32px;
+  flex-direction: column;
+  gap: 18px;
 }
 
 .group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 10px;
+}
+
+.group + .group {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.group > :is(h3, .wide) {
+  grid-column: 1 / -1;
+}
+
+h3 {
+  font-size: 14px;
 }
 
 label {
@@ -458,6 +526,7 @@ label {
 
 .group label > :is(select, input[type='range']) {
   display: block;
+  width: 100%;
   margin-top: 3px;
 }
 
@@ -466,12 +535,11 @@ select,
 input[type='text'] {
   height: 40px;
   padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 15px;
 }
 
 button,
@@ -503,24 +571,41 @@ output {
 button {
   white-space: nowrap;
   cursor: pointer;
-  font-weight: 550;
 }
 
 button:hover:enabled,
 select:hover:enabled {
-  border-color: var(--muted);
+  border-color: var(--text);
 }
 
 #mic {
-  min-width: 160px;
+  min-width: 176px;
+  font-weight: 700;
 }
 
 #pause {
-  min-width: 96px;
+  min-width: 100px;
 }
 
-#fft-size {
-  width: 212px;
+.actions button {
+  height: 44px;
+}
+
+#save-image {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#save-image svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 button.primary {
@@ -530,8 +615,7 @@ button.primary {
 }
 
 button.primary:hover:enabled {
-  border-color: var(--text);
-  background: color-mix(in srgb, var(--accent) 82%, var(--text));
+  background: color-mix(in srgb, var(--accent) 82%, var(--bg));
 }
 
 button.primary.stop {
@@ -601,7 +685,7 @@ section {
 
 .count {
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .help {
@@ -669,7 +753,7 @@ section {
   background: var(--mark);
   color: var(--on-mark);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   text-align: center;
 }
 
@@ -679,7 +763,7 @@ section {
 }
 
 .mark-hz {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .mark-level,
@@ -689,7 +773,7 @@ section {
 
 .mark-level b {
   color: var(--text);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .hidden {
@@ -705,21 +789,39 @@ section {
   display: none;
 }
 
-@media (max-width: 640px) {
-  .menus {
-    margin-left: auto;
+@media (max-width: 1399px) {
+  /* Queda el icono; el texto sigue para lectores de pantalla. */
+  #save-image span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 760px) {
+  .readouts {
+    gap: 16px;
   }
 
-  /* Hoja en la parte baja: deja a la vista la gráfica. */
-  #settings {
-    inset: auto 0 0;
-    width: 100%;
-    max-width: none;
-    max-height: 55dvh;
-    padding: 0 max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
-      max(16px, env(safe-area-inset-left));
-    border-width: 1px 0 0;
-    border-radius: 14px 14px 0 0;
+  .readouts > .dominant {
+    width: 290px;
+  }
+
+  .dominant dd {
+    font-size: 32px;
+  }
+}
+
+@media (max-width: 640px) {
+  html {
+    /* Lo enfocado no debe quedar bajo los botones fijos. */
+    scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+
+  body {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
   }
 
   header {
@@ -731,48 +833,68 @@ section {
     order: 1;
   }
 
+  .menus {
+    margin-left: auto;
+  }
+
+  .bar {
+    display: contents;
+  }
+
   .readouts {
+    flex: none;
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
+    grid-template-columns: 2fr 3fr;
+    gap: 8px 16px;
   }
 
   .readouts > div {
+    width: auto;
     min-width: 0;
   }
 
-  /* El cursor puede llevar la diferencia y el nombre de una referencia. */
-  .readouts > div:last-child {
+  .readouts > .dominant {
     grid-column: 1 / -1;
+    width: auto;
   }
 
-  #total {
-    font-size: 18px;
+  .dominant dd {
+    font-size: 40px;
   }
 
-  dd {
-    font-size: 21px;
-  }
-
-  .level {
-    display: block;
-    min-height: 1.3em;
-    margin-left: 0;
-    font-size: 15px;
+  /* La diferencia con una referencia ocupa hasta dos líneas, reservadas para que no se mueva nada. */
+  .cursor .level {
+    display: -webkit-box;
+    height: 34px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  /* Los botones de captura, siempre a mano del pulgar. */
+  .actions {
+    position: fixed;
+    z-index: 1;
+    inset: auto 0 0;
+    flex-wrap: nowrap;
+    padding: 10px max(16px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+  }
+
+  #mic {
+    flex: 1;
   }
 
   .plot {
     height: 300px;
   }
-
-  .actions > * {
-    flex: 1;
-  }
 }
 
-@container (max-width: 608px) {
+@container (max-width: 760px) {
   #marks li {
     grid-template-columns: 28px 1fr auto;
   }
@@ -805,26 +927,6 @@ section {
   #marks li > button {
     grid-area: 1 / 3;
   }
-
-  .group {
-    width: 100%;
-  }
-
-  .group > * {
-    flex: 1;
-  }
-
-  .group > label:has(#spectrum-mode, #weighting) {
-    flex-basis: 100%;
-  }
-
-  .group > #reset-size {
-    flex-basis: 100%;
-  }
-
-  .group :is(select, input[type='range']) {
-    width: 100%;
-  }
 }
 
 @media (min-width: 900px) {
@@ -838,17 +940,22 @@ section {
     column-gap: 0;
   }
 
-  .readouts {
+  /* Las lecturas ocupan todo el ancho y el panel queda solo al lado de las gráficas. */
+  :root:not([data-maximized]) .stage {
+    display: contents;
+  }
+
+  .bar {
     grid-column: 1 / -1;
   }
 
   .plot {
-    height: max(230px, (100dvh - 246px) / 2);
+    height: max(230px, (100dvh - 214px) / 2);
   }
 
   #spectrum-box:has(~ #spectrogram-box[hidden]),
   #spectrum-box[hidden] ~ #spectrogram-box {
-    height: max(300px, 100dvh - 232px);
+    height: max(300px, 100dvh - 200px);
   }
 
   /* Su contenido no alarga la página: se desplaza por dentro. */
@@ -874,6 +981,51 @@ section {
   }
 }
 
+/* En el teléfono, la configuración ocupa toda la pantalla (misma condición que en settings-window.ts). */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  html:has(#settings[open]) {
+    overflow: hidden;
+  }
+
+  #settings {
+    --top: calc(12px + env(safe-area-inset-top));
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: var(--top) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
+    border: 0;
+    border-radius: 0;
+    background: var(--bg);
+    box-shadow: none;
+  }
+
+  .settings-head {
+    top: 0;
+    background: var(--bg);
+  }
+
+  .settings-head h2 {
+    font-size: 20px;
+  }
+
+  #settings-close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+#notice {
+  display: none;
+  color: var(--error);
+}
+
+[data-maximized] #notice:not(:empty) {
+  display: block;
+}
+
 /* Una gráfica maximizada, con los botones de abajo: cubre la ventana, también donde no hay pantalla completa (iPhone). */
 [data-maximized] {
   overflow: hidden;
@@ -889,6 +1041,11 @@ section {
 }
 
 /* La base 0 prevalece sobre la altura elegida con el tirador, que se conserva al salir. */
+[data-maximized] .plots {
+  flex: 1;
+  min-height: 0;
+}
+
 [data-maximized] .plot {
   flex: 1 1 0;
   min-height: 0;
@@ -900,4 +1057,40 @@ section {
 
 [data-maximized] canvas {
   touch-action: none;
+}
+
+[data-maximized] .actions {
+  position: static;
+  order: 1;
+  padding: 0;
+  border: 0;
+}
+
+/* Teléfono en horizontal: lecturas en una línea, para dejar la altura a la gráfica. */
+@media (max-height: 500px) {
+  [data-maximized] .bar {
+    flex-wrap: nowrap;
+  }
+
+  [data-maximized] .actions {
+    order: 0;
+  }
+
+  [data-maximized] .readouts {
+    flex: 1;
+    gap: 16px;
+  }
+
+  [data-maximized] .readouts > .dominant {
+    width: auto;
+  }
+
+  [data-maximized] .dominant dd {
+    font-size: 26px;
+    line-height: 28px;
+  }
+
+  [data-maximized] .readouts > :not(.dominant) {
+    display: none;
+  }
 }

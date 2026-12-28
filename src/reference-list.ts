@@ -147,7 +147,7 @@ export class ReferenceList {
 
     const info = document.createElement('span')
     info.className = 'reference-date'
-    info.textContent = `${formatDate(item.time)} · FFT ${item.fftSize}`
+    info.textContent = `${formatDate(item.time)} · FFT\u00a0${item.fftSize}`
 
     const compare = document.createElement('button')
     compare.type = 'button'
@@ -182,7 +182,7 @@ export class ReferenceList {
       const label = referenceName(item)
       show.setAttribute('aria-label', `Mostrar ${label}`)
       name.setAttribute('aria-label', `Nombre de ${label}`)
-      compare.setAttribute('aria-label', `Comparar con ${label}`)
+      compare.setAttribute('aria-label', `${active ? 'Comparando' : 'Comparar'} con ${label}`)
       remove.setAttribute('aria-label', `Quitar ${label}`)
     }
     describe()

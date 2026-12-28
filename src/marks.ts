@@ -169,7 +169,7 @@ export class MarkList {
     name.name = `mark-${mark.id}`
     name.autocomplete = 'off'
     name.maxLength = 60
-    name.placeholder = 'Nombre'
+    name.placeholder = 'Nombre…'
     name.setAttribute('aria-label', `Nombre de la marca ${mark.id}`)
     name.value = mark.name
     name.addEventListener('input', () => {

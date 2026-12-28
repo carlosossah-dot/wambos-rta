@@ -7,7 +7,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="Wambos RTA" />
-    <meta name="theme-color" content="#0d1413" />
+    <meta name="theme-color" content="#25282b" />
     <meta name="description" content="Analizador de espectro de audio en tiempo real para el navegador." />
     <title>Wambos RTA: analizador de audio en tiempo real</title>
     <script>
@@ -24,6 +24,8 @@
         if (localStorage.getItem('panel')) document.documentElement.dataset.panel = 'open'
       } catch (e) {}
     </script>
+    <link rel="preload" href="/src/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/src/fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -54,7 +56,8 @@
         </button>
       </div>
       <div class="controls">
-        <div class="group">
+        <div class="group" role="group" aria-labelledby="group-view">
+          <h3 id="group-view">Pantalla</h3>
           <label>Ver
             <select id="view">
               <option value="both">Ambas gráficas</option>
@@ -69,10 +72,11 @@
               <option value="auto">Automático</option>
             </select>
           </label>
-          <button id="reset-size" type="button" hidden>Restablecer tamaño</button>
+          <button id="reset-size" class="wide" type="button" hidden>Restablecer tamaño</button>
         </div>
-        <div class="group">
-          <label>Tipo de espectro
+        <div class="group" role="group" aria-labelledby="group-spectrum">
+          <h3 id="group-spectrum">Medida</h3>
+          <label class="wide">Tipo de espectro
             <select id="spectrum-mode">
               <option value="fft">Detallado (FFT)</option>
               <option value="bands">Bandas de 1/3 de octava</option>
@@ -85,6 +89,13 @@
               <option value="Z" selected>Z (sin ponderar)</option>
             </select>
           </label>
+          <label title="Un tamaño mayor distingue mejor los graves, pero responde más despacio.">Tamaño de FFT
+            <select id="fft-size">
+              <option value="4096">4096</option>
+              <option value="8192">8192</option>
+              <option value="16384">16384 (graves)</option>
+            </select>
+          </label>
           <label>Picos
             <select id="peak-mode">
               <option value="fall">Con caída</option>
@@ -93,34 +104,26 @@
             </select>
           </label>
           <button id="peak-reset" type="button">Reiniciar picos</button>
-        </div>
-        <div class="group">
-          <label>Suavizado <output id="smoothing-value" for="smoothing">100&nbsp;ms</output>
+          <label class="wide">Suavizado <output id="smoothing-value" for="smoothing">100&nbsp;ms</output>
             <input id="smoothing" type="range" min="0" max="1000" step="50" value="100" />
           </label>
-          <label>Tamaño de FFT
-            <select id="fft-size">
-              <option value="4096">4096</option>
-              <option value="8192">8192</option>
-              <option value="16384">16384, mejor en graves</option>
-            </select>
-          </label>
         </div>
-        <div class="group" id="spectrogram-controls">
-          <label>Duración del espectrograma
+        <div class="group" id="spectrogram-controls" role="group" aria-labelledby="group-spectrogram">
+          <h3 id="group-spectrogram">Espectrograma</h3>
+          <label>Duración
             <select id="duration">
-              <option value="10">10&nbsp;s</option>
-              <option value="30" selected>30&nbsp;s</option>
+              <option value="10" selected>10&nbsp;s</option>
+              <option value="30">30&nbsp;s</option>
               <option value="60">60&nbsp;s</option>
             </select>
           </label>
+          <button id="auto-color" type="button" disabled title="Ajusta los colores a lo que se ve ahora en el espectrograma.">Ajustar colores</button>
           <label title="Más sensibilidad muestra sonidos más débiles.">Sensibilidad <output id="sensitivity-value" for="sensitivity"></output>
             <input id="sensitivity" type="range" min="40" max="120" step="1" value="100" />
           </label>
           <label title="Un rango menor da más contraste.">Rango de color <output id="span-value" for="span"></output>
             <input id="span" type="range" min="20" max="100" step="1" value="80" />
           </label>
-          <button id="auto-color" type="button" disabled title="Ajusta los colores a lo que se ve ahora en el espectrograma.">Ajuste automático</button>
         </div>
       </div>
     </dialog>
@@ -133,52 +136,60 @@
     <p id="announcer" class="hidden" role="status"></p>
 
     <main id="main" tabindex="-1">
-      <dl class="readouts">
-        <div>
-          <dt>Frecuencia dominante</dt>
-          <dd><span id="dominant-hz">—</span> <span id="dominant-db" class="level"></span></dd>
-        </div>
-        <div>
-          <dt>Nivel total</dt>
-          <dd id="total">—</dd>
-        </div>
-        <div>
-          <dt>Cursor</dt>
-          <dd><span id="cursor-hz">—</span> <span id="cursor-db" class="level"></span></dd>
-        </div>
-      </dl>
-
       <div class="stage">
-        <div class="plot" id="spectrum-box" data-name="espectro">
-          <canvas id="plot" tabindex="0" role="slider" aria-label="Cursor de frecuencia"
-            aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
-            aria-describedby="plot-help"></canvas>
-          <button class="maximize" type="button">
-            <svg class="expand" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 6.5 14 2M9.5 2H14v4.5M6.5 9.5 2 14M2 9.5V14h4.5" /></svg>
-            <svg class="shrink" viewBox="0 0 16 16" aria-hidden="true"><path d="M14.5 1.5 10 6M10 1.5V6h4.5M1.5 14.5 6 10M1.5 10H6v4.5" /></svg>
-          </button>
-          <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura del espectro"
-            title="Arrastra para cambiar la altura. Doble clic para restablecerla."></div>
+        <div class="bar">
+          <dl class="readouts">
+            <div class="dominant">
+              <dt>Frecuencia dominante</dt>
+              <dd><span id="dominant-hz">—</span> <span id="dominant-db" class="level"></span></dd>
+            </div>
+            <div>
+              <dt>Nivel total</dt>
+              <dd id="total">—</dd>
+            </div>
+            <div class="cursor">
+              <dt>Cursor</dt>
+              <dd><span id="cursor-hz">—</span> <span id="cursor-db" class="level"></span></dd>
+            </div>
+          </dl>
+          <div class="actions">
+            <button id="mic" class="primary" type="button">Iniciar micrófono</button>
+            <button id="pause" type="button" disabled>Pausar</button>
+            <button id="save-image" type="button" title="Guardar imagen" disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9M6 8.5l4 4 4-4M3.5 13v3.5h13V13" /></svg>
+              <span>Guardar imagen</span>
+            </button>
+          </div>
         </div>
-        <p id="plot-help" class="hidden">Usa las flechas para mover el cursor, Re Pág y Av Pág para saltar una octava, Entrar para añadir una marca y Escape para quitar el cursor.</p>
-        <p id="spectrogram-help" class="hidden">Usa las flechas izquierda y derecha para cambiar la frecuencia, arriba y abajo para cambiar el momento, Re Pág y Av Pág para saltar una octava, Entrar para añadir una marca y Escape para quitar el cursor. Es más fácil en pausa.</p>
 
-        <div class="plot" id="spectrogram-box" data-name="espectrograma">
-          <canvas id="spectrogram" tabindex="0" role="slider" aria-label="Cursor de frecuencia y momento en el espectrograma"
-            aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
-            aria-describedby="spectrogram-help"></canvas>
-          <button class="maximize" type="button">
-            <svg class="expand" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 6.5 14 2M9.5 2H14v4.5M6.5 9.5 2 14M2 9.5V14h4.5" /></svg>
-            <svg class="shrink" viewBox="0 0 16 16" aria-hidden="true"><path d="M14.5 1.5 10 6M10 1.5V6h4.5M1.5 14.5 6 10M1.5 10H6v4.5" /></svg>
-          </button>
-          <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura del espectrograma"
-            title="Arrastra para cambiar la altura. Doble clic para restablecerla."></div>
-        </div>
+        <p id="notice" role="alert"></p>
 
-        <div class="actions">
-          <button id="mic" class="primary" type="button">Iniciar micrófono</button>
-          <button id="pause" type="button" disabled>Pausar</button>
-          <button id="save-image" type="button" disabled>Guardar imagen</button>
+        <div class="plots">
+          <div class="plot" id="spectrum-box" data-name="espectro">
+            <canvas id="plot" tabindex="0" role="slider" aria-label="Cursor de frecuencia"
+              aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
+              aria-describedby="plot-help"></canvas>
+            <button class="maximize" type="button">
+              <svg class="expand" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 6.5 14 2M9.5 2H14v4.5M6.5 9.5 2 14M2 9.5V14h4.5" /></svg>
+              <svg class="shrink" viewBox="0 0 16 16" aria-hidden="true"><path d="M14.5 1.5 10 6M10 1.5V6h4.5M1.5 14.5 6 10M1.5 10H6v4.5" /></svg>
+            </button>
+            <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura del espectro"
+              title="Arrastra para cambiar la altura. Doble clic para restablecerla."></div>
+          </div>
+          <p id="plot-help" class="hidden">Usa las flechas para mover el cursor, Re Pág y Av Pág para saltar una octava, Entrar para añadir una marca y Escape para quitar el cursor.</p>
+          <p id="spectrogram-help" class="hidden">Usa las flechas izquierda y derecha para cambiar la frecuencia, arriba y abajo para cambiar el momento, Re Pág y Av Pág para saltar una octava, Entrar para añadir una marca y Escape para quitar el cursor. Es más fácil en pausa.</p>
+
+          <div class="plot" id="spectrogram-box" data-name="espectrograma">
+            <canvas id="spectrogram" tabindex="0" role="slider" aria-label="Cursor de frecuencia y momento en el espectrograma"
+              aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-valuetext="Sin cursor"
+              aria-describedby="spectrogram-help"></canvas>
+            <button class="maximize" type="button">
+              <svg class="expand" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 6.5 14 2M9.5 2H14v4.5M6.5 9.5 2 14M2 9.5V14h4.5" /></svg>
+              <svg class="shrink" viewBox="0 0 16 16" aria-hidden="true"><path d="M14.5 1.5 10 6M10 1.5V6h4.5M1.5 14.5 6 10M1.5 10H6v4.5" /></svg>
+            </button>
+            <div class="resizer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura del espectrograma"
+              title="Arrastra para cambiar la altura. Doble clic para restablecerla."></div>
+          </div>
         </div>
       </div>
 

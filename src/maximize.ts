@@ -2,8 +2,13 @@
  * Botón de cada gráfica que la amplía, solo a ella, a toda la ventana y, si el
  * navegador lo permite, a toda la pantalla. Safari en iPhone solo lo permite
  * con vídeos: ahí queda en la ventana.
+ *
+ * `askingPermission` dice si el navegador puede estar pidiendo el micrófono: en
+ * Android ese aviso saca de la pantalla completa, pero la gráfica sigue ampliada.
  */
-export function setupMaximize(boxes: HTMLElement[], covered: HTMLElement[]): { readonly active: boolean; exit(): void } {
+export function setupMaximize(
+  boxes: HTMLElement[], covered: HTMLElement[], askingPermission: () => boolean,
+): { readonly active: boolean } {
   const root = document.documentElement
   let current: HTMLElement | null = null
   const show = (next: HTMLElement | null) => {
@@ -37,7 +42,7 @@ export function setupMaximize(boxes: HTMLElement[], covered: HTMLElement[]): { r
   show(null)
   // Escape o el gesto de volver salen de la pantalla completa sin pasar por el botón.
   document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement) exit()
+    if (!document.fullscreenElement && !askingPermission()) exit()
   })
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.defaultPrevented) exit()
@@ -46,6 +51,5 @@ export function setupMaximize(boxes: HTMLElement[], covered: HTMLElement[]): { r
     get active() {
       return current !== null
     },
-    exit,
   }
 }

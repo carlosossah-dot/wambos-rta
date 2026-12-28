@@ -482,6 +482,33 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   await page.reload()
   assert.equal(await page.locator('#references li').count(), 1)
 })
+scenario('ajuste de colores al empezar y 10 s por defecto', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 760 } } }, async (page) => {
+  const values = async () => [await page.inputValue('#sensitivity'), await page.inputValue('#span')]
+  const changed = () => page.waitForFunction(() => document.querySelector('#sensitivity').value !== '100' || document.querySelector('#span').value !== '80', null, { timeout: 15000 })
+  assert.equal(await page.inputValue('#duration'), '10')
+  assert.deepEqual(await values(), ['100', '80'])
+  await page.click('#mic')
+  await changed()
+  await page.waitForTimeout(300)
+  await shot(page, 'colores-al-empezar')
+  // Solo una vez: lo que se elija después se respeta, también al reiniciar el micrófono.
+  await configure(page, () => page.locator('#sensitivity').fill('77'))
+  const chosen = await values()
+  await page.click('#mic')
+  await page.click('#mic')
+  await page.waitForTimeout(4000)
+  assert.deepEqual(await values(), chosen)
+  // Al abrir de nuevo se repite, salvo que antes se toque un control.
+  await page.reload()
+  await page.click('#mic')
+  await page.waitForFunction(() => document.querySelector('#sensitivity').value !== '77', null, { timeout: 15000 })
+  await page.reload()
+  await configure(page, () => page.locator('#span').fill('33'))
+  const manual = await values()
+  await page.click('#mic')
+  await page.waitForTimeout(4000)
+  assert.deepEqual(await values(), manual)
+})
 scenario('altura de las gráficas y sensibilidad', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const height = (id) => page.locator(id).evaluate((e) => e.offsetHeight)
     const drag = async (id, dy) => {
@@ -829,7 +856,7 @@ scenario('ajustes guardados, salto al contenido y campos', { tone: true, context
   await shot(page, 'saltar')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Tab')
-  assert.equal(await focused(page), 'plot')
+  assert.equal(await focused(page), 'mic')
 })
 scenario('listas minimizables y botón de detener en rojo', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
   const color = () => page.locator('#mic').evaluate((e) => getComputedStyle(e).backgroundColor)
@@ -926,8 +953,56 @@ scenario('ventana de configuración', { tone: true, panel: false, context: { vie
     assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `${width}: ${JSON.stringify(box)}`)
     assert.ok(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), `desborda la ventana a ${width} px`)
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `desborda la página a ${width} px`)
+    if (width < 641) {
+      assert.deepEqual(box, { x: 0, y: 0, width, height }, 'en el móvil ocupa toda la pantalla')
+      assert.ok(await page.evaluate(() => document.querySelector('main').inert))
+    }
     await shot(page, `configuracion-${width}`)
   }
+})
+scenario('iniciar el micrófono con una gráfica maximizada', { tone: true, context: { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } }, async (page) => {
+  const maximized = () => page.evaluate(() => document.documentElement.hasAttribute('data-maximized'))
+  await page.locator('#spectrum-box .maximize').tap()
+  await page.waitForFunction(() => document.fullscreenElement !== null)
+  await page.evaluate(() => {
+    const allow = navigator.mediaDevices.getUserMedia
+    window.allow = allow
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotAllowedError') }
+  })
+  await page.locator('#mic').tap()
+  await page.locator('#notice', { hasText: 'no tiene permiso' }).waitFor()
+  assert.ok(await maximized(), 'un error no la restaura')
+  await shot(page, 'aviso-maximizada')
+  // Como en Android: pedir permiso saca de la pantalla completa.
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      await document.exitFullscreen()
+      await new Promise((done) => setTimeout(done, 300))
+      return window.allow()
+    }
+  })
+  await startTone(page)
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null)
+  assert.ok(await maximized(), 'pedir permiso no la restaura')
+  assert.ok(await page.locator('#notice').isHidden())
+  await page.locator('#spectrum-box .maximize').tap()
+  assert.equal(await maximized(), false)
+
+  // Configuración a toda pantalla: se cierra con la X y devuelve el foco.
+  await page.locator('#settings-toggle').tap()
+  await page.setViewportSize({ width: 740, height: 360 }) // teléfono en horizontal
+  await page.waitForTimeout(200)
+  assert.deepEqual(await page.locator('#settings').boundingBox(), { x: 0, y: 0, width: 740, height: 360 })
+  await page.locator('#settings').evaluate((d) => (d.scrollTop = 200))
+  assert.ok(await page.locator('#settings').evaluate((d) => d.scrollTop) > 100)
+  const x = await page.locator('#settings-close').boundingBox()
+  assert.ok(x.y >= 12 && x.y < 40, `la X debe seguir a la vista: ${x.y}`)
+  await page.waitForTimeout(200)
+  await shot(page, 'configuracion-desplazada')
+  await page.locator('#settings-close').tap()
+  await page.locator('#settings-toggle[aria-expanded=false]').waitFor()
+  assert.equal(await focused(page), 'settings-toggle')
+  assert.equal(await page.locator('[inert]').count(), 0)
 })
 scenario('panel lateral de marcas y referencias', { tone: true, panel: false, context: { viewport: { width: 1280, height: 760 } } }, async (page) => {
   const panel = page.locator('#panel')
@@ -989,7 +1064,7 @@ scenario('maximizar en el ordenador', { tone: true, context: { viewport: { width
     await page.evaluate(() => [innerWidth, innerHeight]),
   ]
   assert.deepEqual([stage.x, stage.y, stage.width, stage.height], [0, 0, ...size])
-  assert.ok(tall > size[1] - 100, `altura: ${tall}`)
+  assert.ok(tall > size[1] - 120, `altura: ${tall}`)
   assert.ok(await page.locator('#spectrogram').isHidden(), 'solo una a la vez')
   await shot(page, 'maximizado')
   // Se puede marcar; pulsar la marca no lleva al panel, que está tapado.
@@ -1010,7 +1085,7 @@ scenario('maximizar en el ordenador', { tone: true, context: { viewport: { width
   assert.equal(await button.getAttribute('aria-label'), 'Maximizar espectro')
   await page.click('#spectrogram-box .maximize')
   await page.waitForTimeout(500)
-  assert.ok(await page.locator('#plot').isHidden() && await height('#spectrogram-box') > size[1] - 100)
+  assert.ok(await page.locator('#plot').isHidden() && await height('#spectrogram-box') > size[1] - 120)
   await shot(page, 'maximizado-espectrograma')
   await page.click('#spectrogram-box .maximize')
   await page.waitForFunction(() => document.fullscreenElement === null)

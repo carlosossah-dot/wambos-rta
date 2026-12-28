@@ -29,6 +29,7 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 setupSplash(byId('splash'))
 const ui = {
   status: byId('status'),
+  notice: byId('notice'),
   canvas: byId<HTMLCanvasElement>('plot'),
   spectrogram: byId<HTMLCanvasElement>('spectrogram'),
   spectrumBox: byId('spectrum-box'),
@@ -93,6 +94,9 @@ const REFERENCE_SECONDS = 3
 let recorder: ReferenceRecorder | null = null
 let recordedSeconds = 0
 let historyMap: ColumnMap | null = null
+/** Al abrir la app, los colores se ajustan solos una vez, cuando ya hay algo de sonido que medir. */
+const AUTO_COLOR_SECONDS = 2
+let autoColorPending = true
 const curveRow = new Float32Array(HISTORY_COLUMNS)
 const historyRow = new Float32Array(HISTORY_COLUMNS)
 
@@ -224,10 +228,14 @@ const marks = new MarkList(ui.marks, () => {
 setupCollapsible(byId('reference-toggle'), byId('reference-body'))
 const marksSection = setupCollapsible(ui.marksToggle, byId('marks-body'))
 const panel = setupPanel(byId('panel-toggle'))
-setupSettingsWindow(byId('settings'), byId('settings-toggle'), byId('settings-close'))
+setupSettingsWindow(
+  byId<HTMLDialogElement>('settings'), byId('settings-toggle'), byId('settings-close'),
+  [...document.querySelectorAll<HTMLElement>('.skip, header, #update, main, footer')],
+)
 const maximized = setupMaximize(
   [ui.spectrumBox, ui.spectrogramBox],
-  [...document.querySelectorAll<HTMLElement>('.skip, header, #settings, #update, .readouts, #panel, footer')],
+  [...document.querySelectorAll<HTMLElement>('.skip, header, #settings, #update, #panel, footer')],
+  () => state.kind === 'starting',
 )
 /** Cuántas hay, para saberlo también con la lista minimizada. */
 const countText = (count: number) => (count === 0 ? '' : `(${count})`)
@@ -280,6 +288,7 @@ const engine = new AudioEngine(
       historyMap.reduce(pipeline.power, historyRow)
       history.push(historyRow, Date.now())
       recordReference()
+      if (autoColorPending && history.count * history.rowSeconds >= AUTO_COLOR_SECONDS && adjustColors()) autoColorPending = false
     }
     lastBlock = performance.now()
     audioStale = true
@@ -313,7 +322,8 @@ function isActive(): boolean {
 function showStatus(text: string, error: boolean): void {
   ui.status.textContent = text
   ui.status.classList.toggle('error', error)
-  if (error) maximized.exit() // el aviso queda tapado por las gráficas
+  // Con una gráfica maximizada la cabecera queda tapada: el aviso sale junto a ella.
+  ui.notice.textContent = error ? text : ''
 }
 
 function renderState(): void {
@@ -419,19 +429,27 @@ function saveColors(): void {
 for (const slider of colorSliders) {
   const saved = loadNumber(slider.id, Number(slider.min), Number(slider.max))
   if (saved !== null) slider.value = String(saved)
-  slider.addEventListener('input', applyColors)
+  slider.addEventListener('input', () => {
+    autoColorPending = false // manda lo que elija la persona
+    applyColors()
+  })
   slider.addEventListener('change', saveColors)
 }
 applyColors()
 
-ui.autoColor.addEventListener('click', () => {
+/** Ajusta los colores a lo que se ve. Dice si había señal para hacerlo. */
+function adjustColors(): boolean {
   const range = spectrogram.visibleRange()
-  if (!range) return
+  if (!range) return false
   // El propio control limita los valores a su mínimo y máximo.
   ui.sensitivity.value = String(Math.round(-range[0]))
   ui.span.value = String(Math.round(range[1] + Number(ui.sensitivity.value)))
   applyColors()
   saveColors()
+  return true
+}
+ui.autoColor.addEventListener('click', () => {
+  if (adjustColors()) autoColorPending = false
 })
 
 const showResetSize = () => (ui.resetSize.hidden = !resizers.some((resizer) => resizer.customized))
@@ -774,6 +792,8 @@ ui.theme.addEventListener('change', () => {
 })
 systemDark.addEventListener('change', applyTheme)
 applyTheme()
+// Las gráficas dibujan sus textos: se rehacen cuando la letra está lista.
+void document.fonts.ready.then(applyTheme)
 
 byId('version').textContent = `Versión del ${formatDate(__BUILD_TIME__)}.`
 setupPwa({

@@ -31,7 +31,7 @@ Los ajustes (vista, tipo de espectro, ponderación, picos, suavizado, FFT, durac
 
 ## Configuración, marcas y referencias
 
-**Configuración**, arriba a la derecha, abre una ventana con la vista, el tema y los ajustes de las gráficas. No bloquea la página: puedes ver el efecto de cada cambio y seguir usando las gráficas. Se cierra con la X, con Escape o con el mismo botón. En el móvil sale en la parte baja.
+**Configuración**, arriba a la derecha, abre una ventana con la vista, el tema y los ajustes de las gráficas. No bloquea la página: puedes ver el efecto de cada cambio y seguir usando las gráficas. Se cierra con la X, con Escape o con el mismo botón. En el móvil ocupa toda la pantalla.
 
 **Marcas y referencias** abre u oculta un panel lateral con las dos listas. Al principio está cerrado; después se recuerda cómo se dejó. Pulsar una marca en la gráfica también lo abre. En el móvil y en ventanas de menos de 900 px no hay panel: las listas aparecen debajo de las gráficas.
 
@@ -39,7 +39,7 @@ Los ajustes (vista, tipo de espectro, ponderación, picos, suavizado, FFT, durac
 
 El icono de las dos flechas, en la esquina inferior izquierda de cada gráfica, amplía solo esa gráfica a toda la pantalla. El mismo icono o Escape vuelven a la vista normal. En el iPhone el navegador no permite la pantalla completa: ocupa toda la ventana, y con la app instalada no se ven las barras de Safari.
 
-Maximizada se pueden añadir marcas, pero para cambiarles el nombre hay que restaurar. Si hay un error, por ejemplo del micrófono, se restaura sola para mostrar el aviso.
+Maximizada se pueden añadir marcas, pero para cambiarles el nombre hay que restaurar. Los avisos, por ejemplo del micrófono, salen encima de la gráfica.
 
 ## Marcas
 
@@ -63,14 +63,15 @@ Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de 
 
 ## Imagen
 
-**Guardar imagen** crea un PNG con las gráficas visibles, la fecha, las lecturas, los ajustes y las marcas. En el móvil abre el menú de compartir; en el ordenador lo descarga. En pausa lleva la hora de la medida.
+**Guardar imagen** (el icono de la flecha hacia abajo, salvo en ventanas muy anchas) crea un PNG con las gráficas visibles, la fecha, las lecturas, los ajustes y las marcas. En el móvil abre el menú de compartir; en el ordenador lo descarga. En pausa lleva la hora de la medida.
 
 ## Ajustes de las gráficas
 
 - **Altura:** arrastra el tirador bajo cada gráfica, o usa las flechas arriba y abajo con el tirador enfocado. Doble clic la restablece. Cada vista recuerda sus alturas.
 - **Sensibilidad:** el nivel más débil que se ve con color en el espectrograma.
 - **Rango de color:** decibelios entre el color más oscuro y el más claro; menos rango da más contraste.
-- **Ajuste automático:** elige los dos valores según lo que se ve en ese momento.
+- **Ajustar colores:** elige los dos valores según lo que se ve en ese momento. Cada vez que abres la app se hace solo, a los 2 s de iniciar el micrófono, salvo que antes muevas tú uno de los dos controles.
+- **Duración:** el espectrograma muestra 10 s; se puede cambiar a 30 o 60 s.
 
 ## Cómo mide
 
@@ -82,6 +83,13 @@ Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de 
 - Las ponderaciones A y C siguen las curvas de IEC 61672 y se aplican a todas las lecturas; Z no corrige nada. En las bandas se usa el valor del centro de cada una.
 - El nivel total suma la energía de todo el espectro: un seno de amplitud máxima da 0 dBFS.
 - El nivel es relativo al máximo digital (dBFS). El micrófono no está calibrado, así que **no sirve como sonómetro**.
+
+## Diseño
+
+- Chasis gris y, dentro, gráficas como pantallas más oscuras (en el tema claro, más claras).
+- El color se reserva para la señal (curva, picos, marcas y referencias) y el rojo, para la captura. Los controles van en blanco y negro.
+- La letra es [B612](https://github.com/polarsys/b612), creada para pantallas de cabina de avión. Va en `src/fonts` para funcionar sin conexión; su licencia (SIL OFL 1.1) está en `public/licencia-fuente-b612.txt`.
+- En el móvil, los botones de captura quedan fijos en la parte baja.
 
 ## Icono
 

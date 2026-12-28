@@ -25,6 +25,8 @@ Ejecuta `npm run build` antes de `npm run e2e`.
 
 ## Publicar
 
+Cada cambio en `main` se publica solo en GitHub Pages si pasan las pruebas de cálculo y las de navegador.
+
 `dist/` es un sitio estático con rutas relativas: funciona en la raíz de un dominio o en una subcarpeta. Súbelo a cualquier alojamiento estático (Cloudflare Pages, Netlify, GitHub Pages) con `npm run build` como comando y `dist` como carpeta de salida. **Tiene que servirse por HTTPS**: sin él, el navegador bloquea el micrófono.
 
 Los ajustes (micrófono y canal, vista, tipo de espectro, ponderación, picos, suavizado, FFT, duración, colores y tema) se conservan en el navegador.

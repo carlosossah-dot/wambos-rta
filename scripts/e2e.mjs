@@ -454,6 +454,8 @@ if (!process.env.SITE) scenario('actualización y exportación', { tone: true },
   await page.goto(own.url)
   await page.locator('#offline-ready').waitFor({ timeout: 15000 })
   await startTone(page)
+  // El nivel sube con el suavizado: se marca cuando ya se ha asentado.
+  await page.waitForFunction(() => /^−(6,0|5,9)/.test(document.querySelector('#dominant-db').textContent))
   await page.click('#mark-dominant')
   await page.fill('#marks input', 'Prueba')
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#marks-export')])

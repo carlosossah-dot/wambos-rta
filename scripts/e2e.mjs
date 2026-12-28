@@ -172,6 +172,29 @@ scenario('micrófono desconectado y sin micrófono', { args: FAKE_MIC, context: 
     await page.click('#mic')
     await page.waitForFunction(() => document.querySelector('#status').textContent.includes('ningún micrófono'))
 })
+scenario('aviso cuando deja de llegar audio', { tone: true }, async (page) => {
+    await page.evaluate(() => {
+      const Original = window.AudioContext
+      window.contexts = []
+      window.AudioContext = class extends Original {
+        constructor(...args) { super(...args); window.contexts.push(this) }
+      }
+    })
+    await startTone(page)
+    const waitStatus = (start) =>
+      page.waitForFunction((start) => document.querySelector('#status').textContent.startsWith(start), start, { timeout: 6000 })
+    await page.evaluate(() => Promise.all(window.contexts.map((context) => context.suspend())))
+    await waitStatus('No llega audio')
+    assert.match(await text(page, 'notice'), /^No llega audio/)
+    // En pausa manda la pausa; al reanudar sin audio, vuelve el aviso.
+    await page.evaluate(() => document.querySelector('#pause').click())
+    assert.equal(await text(page, 'status'), 'En pausa')
+    await page.evaluate(() => document.querySelector('#pause').click())
+    assert.match(await text(page, 'status'), /^No llega audio/)
+    await page.evaluate(() => Promise.all(window.contexts.map((context) => context.resume())))
+    await waitStatus('Micrófono a')
+    assert.equal(await page.locator('#notice').textContent(), '')
+})
 scenario('espectrograma y marcas', { tone: true, context: { viewport: { width: 1280, height: 1000 } } }, async (page) => {
     const box = async (id) => page.locator(id).boundingBox()
     // Posición de una frecuencia y brillo del espectrograma en ese punto.

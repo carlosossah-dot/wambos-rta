@@ -38,6 +38,16 @@ describe('ponderaciones', () => {
     expect(p.totalDb(binWeights('Z', SR, 4096))).toBeCloseTo(-3.01, 1)
   })
 
+  it.each(['A', 'C', 'Z'] as const)('con ponderación %s, un retumbo de 12 Hz no hace depender el total del tamaño de FFT', (w) => {
+    const totals = [4096, 8192, 16384].map((fftSize) => {
+      const p = new SpectrumPipeline({ fftSize, hop: 1024, sampleRate: SR, smoothingSeconds: 0.1, peakFallDbPerSecond: 0 })
+      p.push(Float32Array.from({ length: 3 * SR }, (_, n) => sine(12, 0.5)(n) + sine(1000, 0.05)(n)))
+      return p.totalDb(binWeights(w, SR, fftSize))
+    })
+    expect(Math.max(...totals) - Math.min(...totals)).toBeLessThan(0.3)
+    expect(Math.abs(totals[0] + 26.02)).toBeLessThan(1.5) // manda el tono de 1 kHz
+  })
+
   it('la frecuencia dominante es la más alta una vez ponderada', () => {
     const p = analyze((n) => sine(60, 0.5)(n) + sine(2000, 0.1)(n))
     const out = { hz: 0, db: 0 }

@@ -106,6 +106,9 @@ const historyRow = new Float32Array(HISTORY_COLUMNS)
 
 /** Si en este tiempo no llega audio, se deja de animar. */
 const STALL_MS = 500
+/** Y si no llega en este otro, se avisa: el sistema pudo suspender la captura. */
+const STALL_NOTICE_MS = 2000
+let stalled = false
 let frame = 0
 let lastBlock = -Infinity
 /** Qué hay que rehacer en el próximo cuadro: todo, o solo lo que depende del audio nuevo. */
@@ -266,6 +269,8 @@ const engine = new AudioEngine(
     state = next
     cancelRecording()
     paused = false
+    stalled = false
+    lastBlock = performance.now()
     marks.detachRows()
     if (next.kind === 'running') {
       createPipeline(next.sampleRate)
@@ -280,8 +285,14 @@ const engine = new AudioEngine(
     refreshNow()
   },
   (samples, gap) => {
+    lastBlock = performance.now()
+    const recovered = stalled
+    if (recovered) {
+      stalled = false
+      renderState()
+    }
     if (paused || !pipeline) return
-    if (gap) pipeline.discardPending()
+    if (gap || recovered) discardPending()
     bands?.push(samples)
     const before = pipeline.spectra
     pipeline.push(samples)
@@ -292,11 +303,24 @@ const engine = new AudioEngine(
       recordReference()
       if (autoColorPending && history.count * history.rowSeconds >= AUTO_COLOR_SECONDS && adjustColors()) autoColorPending = false
     }
-    lastBlock = performance.now()
     audioStale = true
     requestFrame()
   },
 )
+
+/** Lo que llega ahora no sigue a lo anterior: ni la FFT ni los filtros deben mezclarlo. */
+function discardPending(): void {
+  pipeline?.discardPending()
+  bands?.discardPending()
+}
+
+setInterval(() => {
+  if (stalled || state.kind !== 'running' || performance.now() - lastBlock < STALL_NOTICE_MS) return
+  stalled = true
+  renderState()
+}, 500)
+
+const hasProblem = () => state.kind === 'error' || (stalled && !paused)
 
 function statusText(): string {
   switch (state.kind) {
@@ -308,6 +332,7 @@ function statusText(): string {
       return ERROR_TEXT[state.code]
     case 'running': {
       if (paused) return 'En pausa'
+      if (stalled) return 'No llega audio del micrófono. Toca la página para reanudarlo; si sigue igual, detenlo y vuelve a iniciarlo.'
       const rate = `${(state.sampleRate / 1000).toLocaleString('es')}\u00a0kHz`
       const filters = state.activeFilters.length
         ? `. El navegador mantiene activos estos filtros, que alteran la medida: ${state.activeFilters.join(', ')}`
@@ -330,7 +355,7 @@ function showStatus(text: string, error: boolean): void {
 
 function renderState(): void {
   keepAwake(state.kind === 'running' && !paused)
-  showStatus(statusText(), state.kind === 'error')
+  showStatus(statusText(), hasProblem())
   ui.mic.textContent = isActive() ? 'Detener micrófono' : 'Iniciar micrófono'
   ui.mic.classList.toggle('stop', isActive())
   ui.pause.disabled = state.kind !== 'running'
@@ -348,7 +373,7 @@ ui.mic.addEventListener('click', () => {
 ui.pause.addEventListener('click', () => {
   paused = !paused
   cancelRecording()
-  if (!paused) pipeline?.discardPending()
+  if (!paused) discardPending()
   renderState()
 })
 document.addEventListener('visibilitychange', () => {
@@ -700,7 +725,7 @@ async function saveImage(): Promise<void> {
 }
 
 ui.saveImage.addEventListener('click', () => {
-  showStatus(statusText(), state.kind === 'error') // quita el aviso de un intento anterior
+  showStatus(statusText(), hasProblem()) // quita el aviso de un intento anterior
   saveImage().catch(() => {
     showStatus('No se pudo guardar la imagen. Vuelve a intentarlo o reduce la altura de las gráficas.', true)
   })

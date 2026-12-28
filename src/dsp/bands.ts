@@ -20,6 +20,13 @@ export function bandAt(hz: number): number {
 /** Promedio mínimo, el de la ponderación «Fast»: con menos, los graves oscilarían. */
 export const MIN_BAND_SECONDS = 0.125
 
+/**
+ * Tras un corte, un filtro tarda en asentarse tanto más cuanto más estrecha es su banda.
+ * Su polo más lento decae e^(−π/2 · ancho · t): con este valor, dividido por el ancho en
+ * Hz, el golpe del corte baja 80 dB. Son 1,3 s en la banda de 20 Hz y 6 ms en la de 4 kHz.
+ */
+const SETTLE_BANDWIDTHS = Math.log(1e4) / (Math.PI / 2)
+
 /** Secciones por filtro, con coeficientes a1 y a2. El numerador siempre es 1 − z⁻². */
 const SECTIONS = 3
 /** Un filtro de más, siempre en cero, para completar la última pareja. */
@@ -98,6 +105,8 @@ export class ThirdOctaveBands {
   private readonly state = new Float64Array(FILTERS * SECTIONS * 2)
   private readonly sums = new Float64Array(FILTERS)
   private readonly average = new Float64Array(BAND_COUNT)
+  /** Segundos que le faltan a cada banda para volver a medir tras un corte. */
+  private readonly settling = new Float64Array(BAND_COUNT)
   private seconds = MIN_BAND_SECONDS
 
   constructor(sampleRate: number) {
@@ -117,6 +126,14 @@ export class ThirdOctaveBands {
     this.seconds = Math.max(MIN_BAND_SECONDS, seconds)
   }
 
+  /** Tras un corte en el audio: cada banda conserva su nivel hasta que su filtro se asienta. */
+  discardPending(): void {
+    this.state.fill(0)
+    for (let band = 0; band < BAND_COUNT; band++) {
+      this.settling[band] = SETTLE_BANDWIDTHS / (bandHigh(band) - bandLow(band))
+    }
+  }
+
   resetPeaks(): void {
     this.tracker.reset(this.average)
     this.updatePeaks()
@@ -127,11 +144,15 @@ export class ThirdOctaveBands {
   }
 
   push(block: Float32Array): void {
-    const { average, level } = this
+    const { average, level, settling } = this
     const blockSeconds = block.length / this.sampleRate
     const keep = Math.exp(-blockSeconds / this.seconds)
     for (let band = 0; band < this.usable; band += 2) this.filterPair(block, band)
     for (let band = 0; band < this.usable; band++) {
+      if (settling[band] > 0) {
+        settling[band] -= blockSeconds
+        continue
+      }
       // El doble de la media cuadrática de un seno es su amplitud al cuadrado.
       average[band] = keep * average[band] + (1 - keep) * ((2 * this.sums[band]) / block.length)
       level[band] = powerToDb(average[band])

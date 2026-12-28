@@ -54,6 +54,25 @@ describe('bandas de 1/3 de octava', () => {
     expect(level[bandAt(8000)]).toBe(-Infinity)
   })
 
+  it('un corte en el audio no crea picos falsos en otras bandas, y después vuelve a medir', () => {
+    const bands = new ThirdOctaveBands(48000)
+    const push = (seconds: number, from: number, amplitude: number) => {
+      for (let at = 0; at < seconds * 48000; at += 1024) {
+        bands.push(Float32Array.from({ length: 1024 }, (_, i) => amplitude * sine(100)(from + at + i)))
+      }
+    }
+    push(6, 0, 0.5)
+    bands.resetPeaks()
+    const before = bands.peaks.slice()
+    bands.discardPending()
+    push(4, 12345, 0.5) // salta a otra fase
+    for (let b = 0; b < BAND_COUNT; b++) {
+      expect(bands.peaks[b]).toBeLessThan(Math.max(before[b] + 1, -80))
+    }
+    push(4, 0, 0.25)
+    expect(bands.level[bandAt(100)]).toBeCloseTo(-12.04, 1)
+  })
+
   it('retiene y reinicia picos, y el silencio queda en un valor finito', () => {
     const bands = run((n) => (n < 48000 ? sine(1000)(n) : 0), 4)
     expect(bands.peaks[17]).toBeCloseTo(0, 0)

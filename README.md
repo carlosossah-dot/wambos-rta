@@ -81,7 +81,7 @@ Para comparar, usa el mismo suavizado y, en modo detallado, el mismo tamaño de 
 - El suavizado promedia potencia. Los picos esperan 1,5 s y caen 12 dB/s, o se retienen hasta reiniciarlos.
 - El espectrograma guarda los últimos 60 s de captura, sin suavizado y con resolución de 0,5 dB. Lo más reciente está arriba.
 - Las ponderaciones A y C siguen las curvas de IEC 61672 y se aplican a todas las lecturas; Z no corrige nada. En las bandas se usa el valor del centro de cada una.
-- El nivel total suma la energía de todo el espectro: un seno de amplitud máxima da 0 dBFS.
+- El nivel total suma la energía a partir de 20 Hz, con un filtro que quita lo que hay por debajo: un seno de amplitud máxima da 0 dBFS.
 - El nivel es relativo al máximo digital (dBFS). El micrófono no está calibrado, así que **no sirve como sonómetro**.
 
 ## Diseño

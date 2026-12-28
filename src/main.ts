@@ -48,6 +48,7 @@ const ui = {
   marks: byId('marks'),
   marksHelp: byId('marks-help'),
   referenceSave: byId<HTMLButtonElement>('reference-save'),
+  referenceClear: byId<HTMLButtonElement>('reference-clear'),
   references: byId('references'),
   referenceInfo: byId('reference-info'),
   marksExport: byId<HTMLButtonElement>('marks-export'),
@@ -675,6 +676,7 @@ function cancelRecording(): void {
 
 function renderReference(): void {
   ui.referenceCount.textContent = countText(references.items.length)
+  ui.referenceClear.hidden = references.items.length < 2
   ui.saveImage.disabled = state.kind !== 'running' && references.items.length === 0
   ui.referenceSave.disabled = state.kind !== 'running' || recorder !== null || references.full
   ui.referenceSave.textContent = recorder ? 'Promediando 3 s…' : 'Guardar referencia'
@@ -700,6 +702,12 @@ ui.referenceSave.addEventListener('click', () => {
     addToRecording()
     finishRecording()
   } else renderReference()
+})
+ui.referenceClear.addEventListener('click', () => {
+  if (!confirm(`¿Quitar las ${references.items.length} referencias? No se pueden recuperar.`)) return
+  references.clear()
+  announce('Referencias quitadas')
+  byId('reference-toggle').focus()
 })
 showReferences()
 

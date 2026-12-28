@@ -553,6 +553,9 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   for (let i = 3; i <= 6; i++) await page.click('#reference-save')
   assert.ok(await page.locator('#reference-save').isDisabled(), 'máximo de seis')
   await shotFull(page, 'referencias-seis')
+  page.once('dialog', (d) => d.dismiss())
+  await page.click('#reference-clear')
+  assert.equal(await page.locator('#references li').count(), 6, 'cancelar no quita nada')
   page.on('dialog', (d) => d.accept())
   await page.locator('#references .remove').first().click()
   assert.equal(await page.locator('#references li').count(), 5)
@@ -571,6 +574,18 @@ scenario('curva de referencia', { tone: true, context: { viewport: { width: 1280
   assert.equal(await page.evaluate(() => localStorage.getItem('reference')), null)
   await page.reload()
   assert.equal(await page.locator('#references li').count(), 1)
+
+  // Quitar todas: solo sale si hay varias, y no vuelven al recargar.
+  assert.ok(await page.locator('#reference-clear').isHidden(), 'con una basta su botón')
+  await startTone(page)
+  await page.click('#pause')
+  await page.click('#reference-save')
+  await page.locator('#reference-clear').press('Enter')
+  assert.equal(await page.locator('#references li').count(), 0)
+  assert.ok(await page.locator('#reference-clear').isHidden())
+  assert.equal(await focused(page), 'reference-toggle', 'el foco no se pierde')
+  await page.reload()
+  assert.equal(await page.locator('#references li').count(), 0)
 })
 scenario('ajuste de colores al empezar y 10 s por defecto', { args: FAKE_MIC, context: { permissions: ['microphone'], viewport: { width: 1280, height: 760 } } }, async (page) => {
   const values = async () => [await page.inputValue('#sensitivity'), await page.inputValue('#span')]

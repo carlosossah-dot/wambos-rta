@@ -92,6 +92,11 @@ export class ReferenceList {
     this.changed()
   }
 
+  clear(): void {
+    this.items = []
+    this.changed()
+  }
+
   private insert(reference: Reference): void {
     const id = this.items.reduce((max, item) => Math.max(max, item.id), 0) + 1
     let slot = 0

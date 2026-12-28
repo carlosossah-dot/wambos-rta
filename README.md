@@ -64,7 +64,7 @@ El título de **Marcas** y el de **Referencias** minimizan o abren su lista; ent
 
 ## Referencias
 
-**Guardar referencia** promedia 3 s de la medida actual (en pausa guarda lo que se ve) y añade su curva a la lista. Caben hasta 6, cada una con su nombre y su color. La casilla la muestra u oculta, y **Comparar** elige con cuál calcula el cursor la diferencia en dB.
+**Guardar referencia** promedia 3 s de la medida actual (en pausa guarda lo que se ve) y añade su curva a la lista. Caben hasta 6, cada una con su nombre y su color. La casilla la muestra u oculta, y **Comparar** elige con cuál calcula el cursor la diferencia en dB. **Quitar todas** aparece cuando hay dos o más; no se pueden recuperar.
 
 Se guardan en el navegador sin ponderar: la ponderación elegida se aplica a todas las curvas.
 

@@ -779,6 +779,10 @@ section {
   font-weight: 400;
 }
 
+a {
+  color: inherit;
+}
+
 .hidden {
   position: absolute;
   width: 1px;

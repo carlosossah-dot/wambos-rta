@@ -39,7 +39,7 @@ Los ajustes (vista, tipo de espectro, ponderación, picos, suavizado, FFT, durac
 
 El icono de las dos flechas, en la esquina inferior izquierda de cada gráfica, amplía solo esa gráfica a toda la pantalla. El mismo icono o Escape vuelven a la vista normal. En el iPhone el navegador no permite la pantalla completa: ocupa toda la ventana, y con la app instalada no se ven las barras de Safari.
 
-Maximizada se pueden añadir marcas, pero para cambiarles el nombre hay que restaurar. Los avisos, por ejemplo del micrófono, salen encima de la gráfica.
+Maximizada se pueden añadir marcas, tocando la gráfica o con **Marcar** (frecuencia dominante), pero para cambiarles el nombre hay que restaurar. Los avisos, por ejemplo del micrófono, salen encima de la gráfica.
 
 ## Marcas
 

@@ -790,8 +790,9 @@ section {
 }
 
 @media (max-width: 1399px) {
-  /* Queda el icono; el texto sigue para lectores de pantalla. */
-  #save-image span {
+  /* Quedan el icono y «Marcar»; el texto sigue para lectores de pantalla. */
+  #save-image span,
+  #mark-maximized span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1059,6 +1060,10 @@ section {
   touch-action: none;
 }
 
+:root:not([data-maximized]) #mark-maximized {
+  display: none;
+}
+
 [data-maximized] .actions {
   position: static;
   order: 1;
@@ -1066,9 +1071,26 @@ section {
   border: 0;
 }
 
+/* Teléfono en vertical: marcar va en su propia fila, con el texto entero. */
+@media (max-width: 640px) and (min-height: 501px) {
+  [data-maximized] .actions {
+    flex-wrap: wrap;
+  }
+
+  #mark-maximized {
+    flex: 1 0 100%;
+  }
+
+  #mark-maximized span {
+    position: static;
+    clip-path: none;
+  }
+}
+
 /* Teléfono en horizontal: lecturas en una línea, para dejar la altura a la gráfica. */
 @media (max-height: 500px) {
   [data-maximized] .bar {
+    display: flex;
     flex-wrap: nowrap;
   }
 
@@ -1091,6 +1113,21 @@ section {
   }
 
   [data-maximized] .readouts > :not(.dominant) {
+    display: none;
+  }
+}
+
+@media (max-height: 500px) and (max-width: 700px) {
+  [data-maximized] .actions {
+    gap: 6px;
+    flex: none;
+  }
+
+  [data-maximized] .actions button {
+    padding: 0 10px;
+  }
+
+  [data-maximized] #dominant-db {
     display: none;
   }
 }

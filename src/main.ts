@@ -55,6 +55,7 @@ const ui = {
   marksUndo: byId<HTMLButtonElement>('marks-undo'),
   marksClear: byId<HTMLButtonElement>('marks-clear'),
   markDominant: byId<HTMLButtonElement>('mark-dominant'),
+  markMaximized: byId<HTMLButtonElement>('mark-maximized'),
   mic: byId<HTMLButtonElement>('mic'),
   pause: byId<HTMLButtonElement>('pause'),
   total: byId('total'),
@@ -164,7 +165,7 @@ function updateReadouts(): void {
   ui.dominantDb.textContent = found ? formatDb(dominant.db, weighting) : ''
 
   ui.total.textContent = pipeline?.hasData ? formatDb(pipeline.totalDb(weights), weighting) : '—'
-  ui.markDominant.disabled = !found
+  ui.markDominant.disabled = ui.markMaximized.disabled = !found
 
   const hz = view.cursorHz
   ui.cursorHz.textContent = hz === null ? '—' : cursorName(hz)
@@ -738,9 +739,12 @@ function renderMarks(): void {
   if (last) ui.marksUndo.textContent = `Recuperar marca ${last.id}`
 }
 
-ui.markDominant.addEventListener('click', () => {
-  if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, band: false, weighting, when: null, row: null })
-})
+// El segundo sale junto a la gráfica maximizada, que tapa el panel.
+for (const button of [ui.markDominant, ui.markMaximized]) {
+  button.addEventListener('click', () => {
+    if (pipeline) marks.add({ hz: dominant.hz, db: dominant.db, band: false, weighting, when: null, row: null })
+  })
+}
 ui.marksExport.addEventListener('click', () => {
   // Fecha local en formato AAAA-MM-DD.
   const name = `marcas-${new Date().toLocaleDateString('sv')}.csv`

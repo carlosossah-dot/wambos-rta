@@ -1073,9 +1073,13 @@ scenario('maximizar en el ordenador', { tone: true, context: { viewport: { width
   await page.locator('#plot').click({ position })
   assert.equal(await page.locator('#marks li').count(), 1)
   assert.equal(await focused(page), 'plot')
+  await page.locator('.actions').getByRole('button', { name: 'Marcar frecuencia dominante' }).click()
+  assert.equal(await page.locator('#marks li').count(), 2)
+  await shot(page, 'maximizado-marca')
   await page.evaluate(() => document.exitFullscreen()) // como Escape en un navegador real
   await page.waitForFunction(() => !document.documentElement.hasAttribute('data-maximized'))
   assert.equal(await height('#spectrum-box'), before, 'recupera la altura elegida')
+  assert.ok(await page.locator('#mark-maximized').isHidden())
   assert.equal(await page.locator('[inert]').count(), 0)
 
   await button.click()
@@ -1120,7 +1124,7 @@ scenario('maximizar en el iPhone, sin pantalla completa nativa', { tone: true, c
   await shot(page, 'iphone-maximizado')
   assert.deepEqual(await edge(), { ...solid, height: 71 }, 'también maximizada')
   const inside = async (width, height) => {
-    for (const id of ['#spectrum-box', '#mic']) {
+    for (const id of ['#spectrum-box', '#mic', '#pause', '#save-image', '#mark-maximized']) {
       const b = await page.locator(id).boundingBox()
       assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height && b.height >= 40, `${id}: ${JSON.stringify(b)}`)
     }
@@ -1131,6 +1135,20 @@ scenario('maximizar en el iPhone, sin pantalla completa nativa', { tone: true, c
   await page.waitForTimeout(500)
   await inside(785, 369)
   await shot(page, 'iphone-horizontal')
+  // Teléfonos pequeños: las lecturas no se meten bajo los botones.
+  await insets(0, 0, 0)
+  for (const [width, height] of [[667, 375], [568, 320]]) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(300)
+    await shot(page, `iphone-horizontal-${width}`)
+    await inside(width, height)
+    const [end, start] = await page.evaluate(() => {
+      const range = document.createRange()
+      range.selectNodeContents(document.querySelector('.dominant dd'))
+      return [range.getBoundingClientRect().right, document.querySelector('#mic').getBoundingClientRect().left]
+    })
+    assert.ok(end <= start, `${width}: ${end} > ${start}`)
+  }
   await page.locator('#spectrum-box .maximize').tap()
   assert.ok(await page.locator('.readouts').isVisible())
 })

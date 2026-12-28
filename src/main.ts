@@ -43,6 +43,7 @@ const ui = {
   span: byId<HTMLInputElement>('span'),
   spanValue: byId('span-value'),
   autoColor: byId<HTMLButtonElement>('auto-color'),
+  autoColorMaximized: byId<HTMLButtonElement>('auto-color-maximized'),
   marks: byId('marks'),
   marksHelp: byId('marks-help'),
   referenceSave: byId<HTMLButtonElement>('reference-save'),
@@ -337,7 +338,7 @@ function renderState(): void {
   // Cambiar la FFT exige audio nuevo y borraría la gráfica congelada.
   ui.fftSize.disabled = paused
   renderReference()
-  ui.autoColor.disabled = state.kind !== 'running'
+  ui.autoColor.disabled = ui.autoColorMaximized.disabled = state.kind !== 'running'
 }
 
 ui.mic.addEventListener('click', () => {
@@ -449,9 +450,12 @@ function adjustColors(): boolean {
   saveColors()
   return true
 }
-ui.autoColor.addEventListener('click', () => {
-  if (adjustColors()) autoColorPending = false
-})
+// El segundo sale junto al espectrograma maximizado, que tapa la configuración.
+for (const button of [ui.autoColor, ui.autoColorMaximized]) {
+  button.addEventListener('click', () => {
+    if (adjustColors()) autoColorPending = false
+  })
+}
 
 const showResetSize = () => (ui.resetSize.hidden = !resizers.some((resizer) => resizer.customized))
 const resizers = [ui.spectrumBox, ui.spectrogramBox].map((box) => new PlotResizer(box, showResetSize))

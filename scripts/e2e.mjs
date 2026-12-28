@@ -1076,10 +1076,11 @@ scenario('maximizar en el ordenador', { tone: true, context: { viewport: { width
   await page.locator('.actions').getByRole('button', { name: 'Marcar frecuencia dominante' }).click()
   assert.equal(await page.locator('#marks li').count(), 2)
   await shot(page, 'maximizado-marca')
+  assert.ok(await page.locator('#auto-color-maximized').isHidden(), 'solo con el espectrograma')
   await page.evaluate(() => document.exitFullscreen()) // como Escape en un navegador real
   await page.waitForFunction(() => !document.documentElement.hasAttribute('data-maximized'))
   assert.equal(await height('#spectrum-box'), before, 'recupera la altura elegida')
-  assert.ok(await page.locator('#mark-maximized').isHidden())
+  assert.ok(await page.locator('#mark-maximized').isHidden() && await page.locator('#auto-color-maximized').isHidden())
   assert.equal(await page.locator('[inert]').count(), 0)
 
   await button.click()
@@ -1090,7 +1091,21 @@ scenario('maximizar en el ordenador', { tone: true, context: { viewport: { width
   await page.click('#spectrogram-box .maximize')
   await page.waitForTimeout(500)
   assert.ok(await page.locator('#plot').isHidden() && await height('#spectrogram-box') > size[1] - 120)
+  const colors = async () => [await page.inputValue('#sensitivity'), await page.inputValue('#span')]
+  const set = (value) => page.evaluate((v) => {
+    const slider = document.querySelector('#sensitivity')
+    slider.value = v
+    slider.dispatchEvent(new Event('input', { bubbles: true }))
+  }, value)
+  await set('60')
+  const changed = await colors()
+  await page.locator('.actions').getByRole('button', { name: 'Ajustar colores' }).click()
+  assert.notDeepEqual(await colors(), changed, 'ajusta los colores')
+  await page.locator('#spectrogram').hover({ position: { x: 700, y: 60 } })
+  await page.waitForTimeout(300)
   await shot(page, 'maximizado-espectrograma')
+  const cut = await page.locator('#cursor-db').evaluate((e) => [e.textContent, e.scrollWidth, e.clientWidth])
+  assert.ok(cut[1] <= cut[2], `detalle del cursor recortado: ${cut}`)
   await page.click('#spectrogram-box .maximize')
   await page.waitForFunction(() => document.fullscreenElement === null)
   assert.equal(await native(), false)
@@ -1123,8 +1138,8 @@ scenario('maximizar en el iPhone, sin pantalla completa nativa', { tone: true, c
   await page.waitForTimeout(500)
   await shot(page, 'iphone-maximizado')
   assert.deepEqual(await edge(), { ...solid, height: 71 }, 'también maximizada')
-  const inside = async (width, height) => {
-    for (const id of ['#spectrum-box', '#mic', '#pause', '#save-image', '#mark-maximized']) {
+  const inside = async (width, height, more = ['#spectrum-box']) => {
+    for (const id of [...more, '#mic', '#pause', '#save-image', '#mark-maximized']) {
       const b = await page.locator(id).boundingBox()
       assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height && b.height >= 40, `${id}: ${JSON.stringify(b)}`)
     }
@@ -1135,13 +1150,15 @@ scenario('maximizar en el iPhone, sin pantalla completa nativa', { tone: true, c
   await page.waitForTimeout(500)
   await inside(785, 369)
   await shot(page, 'iphone-horizontal')
-  // Teléfonos pequeños: las lecturas no se meten bajo los botones.
-  await insets(0, 0, 0)
-  for (const [width, height] of [[667, 375], [568, 320]]) {
+  // Las lecturas no se meten bajo los botones, tampoco con el que añade el espectrograma.
+  await page.locator('#spectrum-box .maximize').tap()
+  await page.locator('#spectrogram-box .maximize').tap()
+  for (const [width, height, left] of [[844, 390, 59], [667, 375, 0], [568, 320, 0]]) {
+    await insets(0, left, 0)
     await page.setViewportSize({ width, height })
     await page.waitForTimeout(300)
     await shot(page, `iphone-horizontal-${width}`)
-    await inside(width, height)
+    await inside(width - left, height, ['#spectrogram-box', '#auto-color-maximized'])
     const [end, start] = await page.evaluate(() => {
       const range = document.createRange()
       range.selectNodeContents(document.querySelector('.dominant dd'))
@@ -1149,6 +1166,14 @@ scenario('maximizar en el iPhone, sin pantalla completa nativa', { tone: true, c
     })
     assert.ok(end <= start, `${width}: ${end} > ${start}`)
   }
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.waitForTimeout(300)
+    await shot(page, `espectrograma-maximizado-${width}`)
+    await inside(width, 700, ['#spectrogram-box', '#auto-color-maximized'])
+  }
+  await page.locator('#spectrogram-box .maximize').tap()
+  await page.locator('#spectrum-box .maximize').tap()
   await page.locator('#spectrum-box .maximize').tap()
   assert.ok(await page.locator('.readouts').isVisible())
 })

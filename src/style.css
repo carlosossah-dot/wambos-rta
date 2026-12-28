@@ -591,14 +591,17 @@ select:hover:enabled {
   height: 44px;
 }
 
-#save-image {
+#save-image,
+#auto-color-maximized {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
 }
 
-#save-image svg {
+#save-image svg,
+#auto-color-maximized svg {
   width: 20px;
   height: 20px;
   fill: none;
@@ -1060,7 +1063,8 @@ section {
   touch-action: none;
 }
 
-:root:not([data-maximized]) #mark-maximized {
+:root:not([data-maximized]) #mark-maximized,
+.stage:not(:has(#spectrogram-box.maximized)) #auto-color-maximized {
   display: none;
 }
 
@@ -1071,14 +1075,34 @@ section {
   border: 0;
 }
 
-/* Teléfono en vertical: marcar va en su propia fila, con el texto entero. */
+/* Sitio para el detalle del cursor junto a los cinco botones. */
+@media (min-width: 961px) and (max-width: 1399px) {
+  [data-maximized] .bar {
+    column-gap: 16px;
+  }
+
+  [data-maximized] .readouts {
+    column-gap: 18px;
+  }
+
+  #auto-color-maximized svg {
+    display: none;
+  }
+}
+
+/* Teléfono en vertical: marcar y ajustar colores van en su propia fila, con el texto entero. */
 @media (max-width: 640px) and (min-height: 501px) {
   [data-maximized] .actions {
     flex-wrap: wrap;
   }
 
-  #mark-maximized {
-    flex: 1 0 100%;
+  #mark-maximized,
+  #auto-color-maximized {
+    flex: 1 0 auto;
+  }
+
+  #auto-color-maximized svg {
+    display: none;
   }
 
   #mark-maximized span {
@@ -1117,15 +1141,38 @@ section {
   }
 }
 
-@media (max-height: 500px) and (max-width: 700px) {
+@media (max-height: 500px) and (max-width: 960px) {
+  [data-maximized] .bar {
+    column-gap: 10px;
+  }
+
   [data-maximized] .actions {
     gap: 6px;
     flex: none;
   }
 
   [data-maximized] .actions button {
-    padding: 0 10px;
+    padding: 0 9px;
   }
+
+  [data-maximized] #mic {
+    min-width: 146px;
+  }
+
+  [data-maximized] #pause {
+    min-width: 84px;
+  }
+
+  #auto-color-maximized span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-height: 500px) and (max-width: 700px) {
 
   [data-maximized] #dominant-db {
     display: none;
